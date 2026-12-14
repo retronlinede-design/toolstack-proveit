@@ -140,6 +140,7 @@ import {
 import { resolveTimelineIssueNavigationTarget } from "./caseDetail/timelineIssueNavigation.js";
 import ActiveLedgerRecordModal from "./caseDetail/ActiveLedgerRecordModal";
 import AiWorkspaceTab from "./caseDetail/AiWorkspaceTab";
+import CopyCaseUpdateContextButton from "./caseDetail/CopyCaseUpdateContextButton";
 import DocumentsTab from "./caseDetail/DocumentsTab";
 import FloatingWorkspaceMenu from "./caseDetail/FloatingWorkspaceMenu";
 import LedgerTab from "./caseDetail/LedgerTab";
@@ -3563,7 +3564,7 @@ GPT delta import contract:
 - In gpt-delta-3.0, array patch fields are complete replacements. Observation history can only be extended through operations.append.watchObservations; attachments, observations replacement, conversion, and deletion are prohibited.
 - A To Watch item is a monitored or developing concern. It is not evidence and must not be described as a confirmed incident unless the user separately records and verifies it.
 - sequenceGroup content fields may be patched through supported gpt-delta-2.0 record patches, but sequence group cleanup belongs to sequence-group-delta-1.0, not gpt-delta-2.0. Use sequence-group-delta-1.0 only to move records, rename groups, merge groups, or clear records.
-- All gpt-delta-1.0, 2.0 and 3.0 updates require the exact target.caseId and target.baseRevision from a fresh CURRENT_CASE.json export. Never invent or rewrite either; regenerate a stale update and never replay an applied package. New incidents require an exact verified date (YYYY-MM-DD); unknown or conflicting event dates require manual review.
+- All gpt-delta-1.0, 2.0 and 3.0 updates require the exact target.caseId and target.baseRevision from fresh CURRENT_CASE.json or CASE_UPDATE_CONTEXT (Copy Case Update Context) for narrow creates/links using known content. Use the full snapshot for unknown content or specialist reconciliation. Never invent or rewrite either; regenerate a stale update and never replay an applied package. New incidents require an exact verified date (YYYY-MM-DD); unknown or conflicting event dates require manual review.
 - Never include attachments, binary payloads, files, dataUrl, backupDataUrl, delete operations, schema changes, or unsupported fields in GPT deltas.
 - Patch ids must be existing baseline record ids. Create operations may include unique tempId values for cross-links, but must not invent final ids. Do not guess ids or produce broken links.
 - Array fields are full replacements, not incremental append instructions.
@@ -4900,6 +4901,7 @@ ${ungroupedSequenceText}
                 <Briefcase className="h-3.5 w-3.5" />
                 AI Workspace
               </button>
+              <CopyCaseUpdateContextButton key={`${selectedCase.id}:${selectedCase.revision}`} caseItem={selectedCase} />
           {onOpenGptDeltaModal && (
             <button
               onClick={onOpenGptDeltaModal}

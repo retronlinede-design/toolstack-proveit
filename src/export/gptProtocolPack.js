@@ -126,7 +126,7 @@ const PROTOCOL_SECTIONS = [
     summary: "Deltas are machine-readable update requests and should be generated only on explicit request.",
     bullets: [
       "Do not generate deltas unless explicitly asked.",
-      "A gpt-delta update must use app: proveit, contractVersion: gpt-delta-2.0, target.caseId, target.baseRevision (copied from a fresh CURRENT_CASE.json export), and an operations object.",
+      "A gpt-delta update must use app: proveit, contractVersion: gpt-delta-2.0, target.caseId, target.baseRevision (copied from a fresh CURRENT_CASE.json export or CASE_UPDATE_CONTEXT for narrow reviewed creates and links using known source content), and an operations object.",
       "A sequence group delta must use the supported sequence group delta schema version and only supported group/record move operations.",
       "Deltas must preserve IDs and target existing records unless the supported contract explicitly allows creation.",
       "Never delete records.",
@@ -144,7 +144,7 @@ const PROTOCOL_SECTIONS = [
       "Top-level app must be proveit.",
       "Top-level contractVersion must be gpt-delta-2.0.",
       "target.caseId is required and must match the active case exactly. AUTO and guessed IDs are not accepted.",
-      "For gpt-delta-1.0, 2.0 and 3.0, target.baseRevision must be the positive integer from the current CURRENT_CASE.json snapshot. Do not change it to force a stale delta through validation. Export fresh context and regenerate after any case change.",
+      "For gpt-delta-1.0, 2.0 and 3.0, target.baseRevision must be the positive integer from the current CURRENT_CASE.json snapshot or CASE_UPDATE_CONTEXT (Copy Case Update Context). The latter is an identity/link index, not full reasoning material; use CURRENT_CASE.json for unknown record content, ambiguous duplicates or specialist reconciliation. Do not change it to force a stale delta through validation. Export fresh context and regenerate after any case change.",
       "An incident create must include an exact verified calendar date (date or eventDate, YYYY-MM-DD); leave unknown dates for manual review, never infer today. Do not replay applied packages.",
       "operations must be an object.",
       "operations.create and operations.patch are optional individually, but at least one supported create or patch operation must be present.",
