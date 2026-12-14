@@ -87,7 +87,7 @@ test("protocol JSON documents the real gpt-delta-2.0 contract", () => {
 
   assert.equal(pack.examples.realAcceptedGptDelta2Contract.app, "proveit");
   assert.equal(pack.examples.realAcceptedGptDelta2Contract.contractVersion, "gpt-delta-2.0");
-  assert.deepEqual(pack.examples.realAcceptedGptDelta2Contract.target, { caseId: "case-1" });
+  assert.deepEqual(pack.examples.realAcceptedGptDelta2Contract.target, { caseId: "case-1", baseRevision: 1 });
   assert.deepEqual(pack.examples.realAcceptedGptDelta2Contract.operations, { create: {}, patch: {} });
   assert.match(serialized, /Supported create collection: incidents/);
   assert.match(serialized, /Supported create collection: evidence/);
@@ -98,13 +98,15 @@ test("protocol JSON documents the real gpt-delta-2.0 contract", () => {
   assert.match(serialized, /Strategy patch is supported in gpt-delta-2\.0/);
 });
 
-test("protocol documents gpt-delta-3.0 without changing historical v1/v2 rules", () => {
+test("protocol retains v1/v2 operation sets and documents revision and date safeguards", () => {
   const serialized = JSON.stringify(exportGptProtocolPackJson());
   assert.match(serialized, /gpt-delta-3\.0 Strategy and To Watch Contract/);
   assert.match(serialized, /operations\.append\.watchObservations/);
   assert.match(serialized, /monitored or developing concern/);
   assert.match(serialized, /not evidence and must not be described as a confirmed incident/);
-  assert.match(serialized, /Existing gpt-delta-1\.0 and gpt-delta-2\.0 contracts retain their historical/);
+  assert.match(serialized, /Existing gpt-delta-1\.0 and gpt-delta-2\.0 contracts retain their operation sets/);
+  assert.match(serialized, /target\.baseRevision must be the positive integer/);
+  assert.match(serialized, /unknown dates for manual review/);
 });
 
 test("protocol documents compact reasoning-export-3.0 semantics", () => {

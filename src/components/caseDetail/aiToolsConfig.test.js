@@ -31,10 +31,11 @@ test("AI Workspace groups the retained tasks into the simplified workspace secti
 
   const availableToolIds = new Set(AI_TOOL_OPTIONS.map((tool) => tool.id));
   const tasks = AI_WORKSPACE_SECTIONS.flatMap((section) => section.groups?.flatMap((group) => group.tasks) || section.tasks || []);
-  assert.equal(tasks.length, 8);
+  assert.equal(tasks.length, 9);
   assert.deepEqual(
     tasks.map((task) => task.id),
     [
+      "case-intelligence-context-inspector",
       "download-ai-workspace-snapshot",
       "download-split-reasoning-package",
       "issue-review",
@@ -61,6 +62,13 @@ test("AI Workspace groups the retained tasks into the simplified workspace secti
       .filter((task) => task.toolId)
       .forEach((task) => assert.equal(availableToolIds.has(task.toolId), true));
     sectionTasks.forEach((task) => {
+      // The Context Inspector is local and deliberately has no external GPT workflow.
+      if (task.actionKind === "context-inspector") {
+        assert.deepEqual(task.bestGpt, []);
+        assert.ok(task.safety.includes("Local only"));
+        assert.ok(task.safety.includes("No external AI transmission"));
+        return;
+      }
       const guidance = AI_TASK_GUIDANCE[task.id];
       assert.ok(guidance);
       assert.ok(guidance.workflow.length > 0);

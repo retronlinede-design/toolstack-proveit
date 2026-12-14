@@ -350,7 +350,7 @@ test("Investigation AI Draft workflow preserves the separate live report, immuta
 test("Executive Draft saving waits for the existing persistence acknowledgement", () => {
   assert.match(caseDetailSource, /const saved = await onUpdateCase\(\{ \.\.\.selectedCase, reportLibrary: candidate\.reportLibrary \}\)/);
   assert.match(caseDetailSource, /if \(!saved\) \{\s*if \(selectedCaseRef\.current\?\.id === savingCaseId\) setExecutiveDraftFeedback\("Draft was not saved/);
-  assert.match(appSource, /await saveCase\(canonicalCase\);\s*setCases/);
+  assert.match(appSource, /await saveCase\(canonicalCase,\s*\{\s*allowIntelligenceLibraryWrite: options\.allowIntelligenceLibraryWrite === true,\s*\}\);\s*setCases/);
   assert.match(appSource, /return true;/);
 });
 

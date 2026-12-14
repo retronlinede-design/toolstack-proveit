@@ -51,7 +51,7 @@ test("Watch retains badges and actions while using the shell region order", () =
 test("Documents retains four ordered actions metadata links and attachment preview", () => {
   const actionKeys = ['key: "open"', 'key: "edit"', 'key: "convert"', 'key: "delete"'];
   actionKeys.forEach((key, index) => { if (index) assert.ok(documents.indexOf(actionKeys[index - 1]) < documents.indexOf(key)); });
-  assert.match(documents, /flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap/);
+  assert.match(documents, /case-file-document-actions grid grid-cols-2 gap-1/);
   assert.match(documents, /onPreview=\{onPreviewFile\}/);
   assert.match(documents, /onClick: \(\) => onOpenLinkedRecord\(id\)/);
   assert.match(documents, /headingLevel=\{4\}/);

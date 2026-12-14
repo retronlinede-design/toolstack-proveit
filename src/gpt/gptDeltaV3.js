@@ -1,5 +1,7 @@
 import { normalizeCase, normalizeRecord, normalizeWatchItem, WATCH_CATEGORIES, WATCH_PRIORITIES, WATCH_STATUSES } from "../domain/caseDomain.js";
 
+import { validateGptDeltaRevision, withGptDeltaReceipt } from "./gptDeltaRevision.js";
+
 export const GPT_DELTA_V3 = "gpt-delta-3.0";
 export const STRATEGY_V3_FIELDS = ["title", "date", "eventDate", "description", "notes", "status", "tags", "source", "sequenceGroup", "linkedRecordIds", "linkedIncidentIds", "linkedEvidenceIds", "strategySchemaVersion", "strategyType", "objective", "rationale", "desiredOutcome", "priority", "reviewDate", "decisionStatus", "ownerPartyId", "assumptions", "risks", "nextSteps"];
 export const WATCH_V3_FIELDS = ["title", "category", "status", "priority", "date", "eventDate", "reviewDate", "watchFor", "rationale", "triggerConditions", "latestObservation", "nextCheck", "outcome", "linkedRecordIds", "linkedPartyIds", "sequenceGroup", "tags", "source"];
@@ -62,6 +64,8 @@ function validateLinks(source, caseItem, label) {
 export function validateGptDeltaV3(caseItem, payload = {}) {
   if (!caseItem || payload?.app !== "proveit" || text(payload.contractVersion) !== GPT_DELTA_V3) return { ok: false, reason: "Unsupported GPT delta contract." };
   if (text(payload.target?.caseId) !== String(caseItem.id || "")) return { ok: false, reason: "GPT delta target case does not match the provided case." };
+  const revisionCheck = validateGptDeltaRevision(caseItem, payload);
+  if (!revisionCheck.ok) return revisionCheck;
   const operations = payload.operations;
   if (!operations || typeof operations !== "object" || Array.isArray(operations)) return { ok: false, reason: "gpt-delta-3.0 operations must be an object." };
   const unsupportedGroups = Object.keys(operations).filter((key) => !["create", "patch", "append"].includes(key));
@@ -111,7 +115,7 @@ export function ingestGptV3Delta(caseItem, payload) {
   for (const item of validation.planned.watchPatches) working.watchItems = working.watchItems.map((record) => { if (record.id !== item.id) return record; const patch = { ...item.patch }; if (Object.hasOwn(patch, "date")) patch.eventDate = patch.date; else if (Object.hasOwn(patch, "eventDate")) patch.date = patch.eventDate; return normalizeWatchItem({ ...record, ...patch, id: record.id, createdAt: record.createdAt, attachments: record.attachments || [], observations: record.observations || [], updatedAt: now }); });
   for (const item of validation.planned.appends) working.watchItems = working.watchItems.map((record) => record.id === item.watchItemId ? normalizeWatchItem({ ...record, observations: [...(record.observations || []), { date: item.observation.date, text: item.observation.text }], updatedAt: now }) : record);
   const normalizedCase = normalizeCase({ ...working, updatedAt: now });
-  return { ok: true, case: normalizedCase, warnings: [], clientIdMappings, summary: { strategiesPatched: validation.planned.strategyPatches.length, watchItemsCreated: validation.planned.creates.length, watchItemsPatched: validation.planned.watchPatches.length, observationsAppended: validation.planned.appends.length } };
+  return { ok: true, case: withGptDeltaReceipt(normalizedCase, payload), warnings: [], clientIdMappings, summary: { strategiesPatched: validation.planned.strategyPatches.length, watchItemsCreated: validation.planned.creates.length, watchItemsPatched: validation.planned.watchPatches.length, observationsAppended: validation.planned.appends.length } };
 }
 
 const previewValue = (value) => Array.isArray(value) ? value.join("\n") : value == null ? "" : String(value);

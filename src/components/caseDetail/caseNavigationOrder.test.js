@@ -10,7 +10,7 @@ import {
   saveCaseNavigationOrder,
 } from "./caseNavigationOrder.js";
 
-const canonicalIds = ["overview", "parties", "incidents", "evidence", "watch", "documents", "records", "timeline", "generate-report", "strategy"];
+const canonicalIds = ["overview", "parties", "incidents", "evidence", "watch", "documents", "records", "timeline", "ai-workspace", "generate-report", "strategy"];
 
 function createStorage(initial = {}) {
   const values = new Map(Object.entries(initial));
@@ -24,7 +24,7 @@ function createStorage(initial = {}) {
 test("normaliseCaseNavigationOrder keeps a valid preference and appends newly introduced tabs", () => {
   assert.deepEqual(
     normaliseCaseNavigationOrder(["strategy", "overview"], canonicalIds),
-    ["strategy", "overview", "parties", "incidents", "evidence", "watch", "documents", "records", "timeline", "generate-report"],
+    ["strategy", "overview", "parties", "incidents", "evidence", "watch", "documents", "records", "timeline", "ai-workspace", "generate-report"],
   );
 });
 

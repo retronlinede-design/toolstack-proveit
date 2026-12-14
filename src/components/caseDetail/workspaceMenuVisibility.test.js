@@ -43,8 +43,15 @@ test("keeps existing modal hide conditions for floating workspace menu", () => {
     shouldShowFloatingWorkspaceMenu({
       selectedCase,
       isCaseCurrentlyLocked: false,
-      aiToolsOpen: true,
+      sequenceGroupAuditExportOpen: true,
     }),
     false
   );
+});
+
+test("only current modal overlays hide the floating workspace menu", () => {
+  for (const overlay of ["actionSummaryEditOpen", "sequenceGroupManagerOpen", "sequenceGroupAuditExportOpen", "incidentDateRepairOpen", "activeLedgerRecord"]) {
+    assert.equal(shouldShowFloatingWorkspaceMenu({ selectedCase, [overlay]: true }), false, overlay);
+  }
+  assert.equal(shouldShowFloatingWorkspaceMenu({ selectedCase }), true);
 });

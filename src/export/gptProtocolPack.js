@@ -126,7 +126,7 @@ const PROTOCOL_SECTIONS = [
     summary: "Deltas are machine-readable update requests and should be generated only on explicit request.",
     bullets: [
       "Do not generate deltas unless explicitly asked.",
-      "A gpt-delta update must use app: proveit, contractVersion: gpt-delta-2.0, target.caseId, and an operations object.",
+      "A gpt-delta update must use app: proveit, contractVersion: gpt-delta-2.0, target.caseId, target.baseRevision (copied from a fresh CURRENT_CASE.json export), and an operations object.",
       "A sequence group delta must use the supported sequence group delta schema version and only supported group/record move operations.",
       "Deltas must preserve IDs and target existing records unless the supported contract explicitly allows creation.",
       "Never delete records.",
@@ -143,10 +143,12 @@ const PROTOCOL_SECTIONS = [
     bullets: [
       "Top-level app must be proveit.",
       "Top-level contractVersion must be gpt-delta-2.0.",
-      "target.caseId is required and must match the active case.",
+      "target.caseId is required and must match the active case exactly. AUTO and guessed IDs are not accepted.",
+      "For gpt-delta-1.0, 2.0 and 3.0, target.baseRevision must be the positive integer from the current CURRENT_CASE.json snapshot. Do not change it to force a stale delta through validation. Export fresh context and regenerate after any case change.",
+      "An incident create must include an exact verified calendar date (date or eventDate, YYYY-MM-DD); leave unknown dates for manual review, never infer today. Do not replay applied packages.",
       "operations must be an object.",
       "operations.create and operations.patch are optional individually, but at least one supported create or patch operation must be present.",
-      "The accepted wrapper is { app, contractVersion, target: { caseId }, operations: { create: {}, patch: {} } }.",
+      "The accepted wrapper is { app, contractVersion, target: { caseId, baseRevision }, operations: { create: {}, patch: {} } }.",
     ],
   },
   {
@@ -267,7 +269,7 @@ const PROTOCOL_SECTIONS = [
       "All record and party IDs must resolve in the current case. clientId maps a new watch item in the result but is not persisted and cannot be used as a same-delta link.",
       "gpt-delta-3.0 cannot create Incidents, Evidence, Documents, Ledger records, or Strategy records; convert records; change IDs or attachments; or delete records or observations.",
       "A To Watch item is a monitored or developing concern. It is not evidence and must not be described as a confirmed incident unless the user separately records and verifies it.",
-      "Existing gpt-delta-1.0 and gpt-delta-2.0 contracts retain their historical operation sets and semantics.",
+      "Existing gpt-delta-1.0 and gpt-delta-2.0 contracts retain their operation sets, with mandatory exact case identity, source revision and date safeguards.",
     ],
   },
   {
@@ -350,6 +352,7 @@ const PROTOCOL_EXAMPLES = {
       contractVersion: "gpt-delta-2.0",
       target: {
         caseId: "case-1",
+        baseRevision: 1,
       },
       operations: {
         patch: {
@@ -370,6 +373,7 @@ const PROTOCOL_EXAMPLES = {
     contractVersion: "gpt-delta-2.0",
     target: {
       caseId: "case-1",
+        baseRevision: 1,
     },
     operations: {
       create: {},
@@ -381,6 +385,7 @@ const PROTOCOL_EXAMPLES = {
     contractVersion: "gpt-delta-2.0",
     target: {
       caseId: "case-1",
+        baseRevision: 1,
     },
     operations: {
       create: {
@@ -413,6 +418,7 @@ const PROTOCOL_EXAMPLES = {
     contractVersion: "gpt-delta-2.0",
     target: {
       caseId: "case-1",
+        baseRevision: 1,
     },
     operations: {
       patch: {

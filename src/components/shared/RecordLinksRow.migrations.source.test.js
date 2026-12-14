@@ -38,7 +38,7 @@ test("Documents preserves link attachment and party behavior with explicit missi
   assert.match(documents, /onClick: \(\) => onOpenLinkedRecord\(id\)/);
   assert.match(documents, /onPreview=\{onPreviewFile\}/);
   assert.match(documents, /missingRecordLinkCount/);
-  assert.match(documents, /missingPartyLinkCount/);
+  assert.match(documents, /missingPartyCount > 0/);
   assert.match(documents, /key: "sequence-group"/);
   assert.doesNotMatch(documents, /renderCompactLinkRow|<LinkedChip|<PartyLinksRow/);
 });
