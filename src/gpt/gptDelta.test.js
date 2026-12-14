@@ -105,7 +105,7 @@ function delta(patch, overrides = {}) {
   return {
     app: "proveit",
     contractVersion: "gpt-delta-1.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: { patch },
     ...overrides,
   };
@@ -134,7 +134,7 @@ test("ingestGptDelta gpt-delta-2.0 creates an incident", () => {
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [
@@ -176,10 +176,10 @@ test("ingestGptDelta routes trimmed gpt-delta-2.0 contract to create handler", (
   const result = ingestGptDelta(baseCase(), {
     app: " proveit ",
     contractVersion: " gpt-delta-2.0 ",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
-        incidents: [{ title: "Whitespace contract incident" }],
+        incidents: [{ title: "Whitespace contract incident", date: "2024-03-01" }],
       },
     },
   });
@@ -195,7 +195,7 @@ test("ingestGptDelta gpt-delta-2.0 creates evidence", () => {
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         evidence: [
@@ -228,7 +228,7 @@ test("ingestGptDelta gpt-delta-2.0 warns when creating an incident with exact ti
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [
@@ -255,7 +255,7 @@ test("ingestGptDelta gpt-delta-2.0 warns when creating an incident with exact ti
   const preview = buildGptDeltaPreview({
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [{ tempId: "tmp-inc", title: "Incident", date: "2024-01-01" }],
@@ -270,7 +270,7 @@ test("ingestGptDelta gpt-delta-2.0 normalizes incident create importance aliases
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [
@@ -296,7 +296,7 @@ test("ingestGptDelta gpt-delta-2.0 warns when creating evidence with exact title
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         evidence: [
@@ -325,7 +325,7 @@ test("ingestGptDelta gpt-delta-2.0 normalizes evidence create importance aliases
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         evidence: [
@@ -366,7 +366,7 @@ test("ingestGptDelta gpt-delta-2.0 warns when creating an incident with similar 
   const result = ingestGptDelta(currentCase, {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [
@@ -390,7 +390,7 @@ test("ingestGptDelta gpt-delta-2.0 creates documents and ledger entries", () => 
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         documents: [
@@ -431,11 +431,11 @@ test("ingestGptDelta gpt-delta-2.0 resolves temp ID links between new incident a
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [
-          { tempId: "tmp-inc", title: "Linked incident", linkedEvidenceIds: ["tmp-ev"] },
+          { tempId: "tmp-inc", title: "Linked incident", date: "2024-03-01", linkedEvidenceIds: ["tmp-ev"] },
         ],
         evidence: [
           { tempId: "tmp-ev", title: "Linked evidence", linkedIncidentIds: ["tmp-inc"] },
@@ -458,7 +458,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects invalid links unknown fields and bina
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { create: { evidence: [{ title: "Evidence", linkedIncidentIds: ["missing"] }] } },
     }),
     { ok: false, reason: "evidence.create Evidence has unknown linkedIncidentIds: missing." }
@@ -468,7 +468,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects invalid links unknown fields and bina
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { create: { evidence: [{ title: "Evidence", linkedIncidentIds: ["str-1"] }] } },
     }),
     { ok: false, reason: "evidence.create Evidence has unknown linkedIncidentIds: str-1." }
@@ -478,7 +478,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects invalid links unknown fields and bina
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { create: { incidents: [{ title: "Incident", sequenceGroup: "Allowed", unsupported: true }] } },
     }),
     { ok: false, reason: "incidents.create has unsupported field(s): unsupported." }
@@ -488,7 +488,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects invalid links unknown fields and bina
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { create: { documents: [{ title: "Document", attachments: [{ name: "file.pdf" }] }] } },
     }),
     { ok: false, reason: "documents.create does not support binary or attachment field(s): attachments." }
@@ -499,7 +499,7 @@ test("ingestGptDelta gpt-delta-2.0 patches incidents and syncs evidence links", 
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         incidents: [
@@ -532,7 +532,7 @@ test("ingestGptDelta gpt-delta-2.0 patches evidence and syncs incident links", (
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         evidence: [
@@ -564,7 +564,7 @@ test("ingestGptDelta gpt-delta-2.0 normalizes evidence patch importance aliases 
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         evidence: [
@@ -591,7 +591,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects unknown importance aliases", () => {
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: {
         create: {
           evidence: [
@@ -614,7 +614,7 @@ test("ingestGptDelta gpt-delta-2.0 patches documents and ledger entries", () => 
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         documents: [
@@ -660,7 +660,7 @@ test("ingestGptDelta gpt-delta-2.0 patches strategy with sequenceGroup and typed
   const result = ingestGptDelta(baseCase(), {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         strategy: [
@@ -694,7 +694,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects unsafe record patches", () => {
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { patch: { incidents: [{ id: "missing", patch: { title: "Nope" } }] } },
     }),
     { ok: false, reason: "incidents.patch references unknown record id: missing." }
@@ -704,7 +704,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects unsafe record patches", () => {
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { patch: { incidents: [{ id: "inc-1", patch: { unsupported: true } }] } },
     }),
     { ok: false, reason: "incidents.patch inc-1 has unsupported field(s): unsupported." }
@@ -714,7 +714,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects unsafe record patches", () => {
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { patch: { evidence: [{ id: "ev-1", patch: { linkedIncidentIds: ["missing"] } }] } },
     }),
     { ok: false, reason: "evidence.patch ev-1 has unknown linkedIncidentIds: missing." }
@@ -724,7 +724,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects unsafe record patches", () => {
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { patch: { documents: [{ id: "doc-1", patch: { attachments: [] } }] } },
     }),
     { ok: false, reason: "documents.patch doc-1 does not support binary or attachment field(s): attachments." }
@@ -736,7 +736,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects actionSummary patches and strategy cr
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { patch: { actionSummary: { currentFocus: "Nope" } } },
     }),
     {
@@ -749,7 +749,7 @@ test("ingestGptDelta gpt-delta-2.0 rejects actionSummary patches and strategy cr
     ingestGptDelta(baseCase(), {
       app: "proveit",
       contractVersion: "gpt-delta-2.0",
-      target: { caseId: "case-1" },
+      target: { caseId: "case-1", baseRevision: 1 },
       operations: { create: { strategy: [{ tempId: "tmp-str", title: "Nope" }] } },
     }),
     {
@@ -764,7 +764,7 @@ test("buildGptDeltaPreview shows gpt-delta-2.0 array replacement record patches"
   const result = ingestGptDelta(currentCase, {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         incidents: [
@@ -778,7 +778,7 @@ test("buildGptDeltaPreview shows gpt-delta-2.0 array replacement record patches"
   const preview = buildGptDeltaPreview({
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       patch: {
         incidents: [
@@ -993,7 +993,7 @@ test("buildGptDeltaPreview includes gpt-delta-2.0 created records and temp ID ma
   const payload = {
     app: "proveit",
     contractVersion: "gpt-delta-2.0",
-    target: { caseId: "case-1" },
+    target: { caseId: "case-1", baseRevision: 1 },
     operations: {
       create: {
         incidents: [{ tempId: "tmp-inc", title: "New incident" }],
@@ -1024,19 +1024,8 @@ test("buildGptDeltaPreview includes gpt-delta-2.0 created records and temp ID ma
   });
 });
 
-test("prepareGptDeltaPayloadForSelectedCase fills missing blank and AUTO target.caseId with selectedCaseId", () => {
-  assert.deepEqual(
-    prepareGptDeltaPayloadForSelectedCase({ app: "proveit" }, "selected-1"),
-    { app: "proveit", target: { caseId: "selected-1" } }
-  );
-
-  assert.deepEqual(
-    prepareGptDeltaPayloadForSelectedCase({ app: "proveit", target: { caseId: "" } }, "selected-1"),
-    { app: "proveit", target: { caseId: "selected-1" } }
-  );
-
-  assert.deepEqual(
-    prepareGptDeltaPayloadForSelectedCase({ app: "proveit", target: { caseId: "AUTO" } }, "selected-1"),
-    { app: "proveit", target: { caseId: "selected-1" } }
-  );
+test("prepareGptDeltaPayloadForSelectedCase never silently retargets a package", () => {
+  for (const payload of [{ app: "proveit" }, { app: "proveit", target: { caseId: "" } }, { app: "proveit", target: { caseId: "AUTO" } }, { app: "proveit", target: { caseId: "other", baseRevision: 1 } }]) {
+    assert.deepEqual(prepareGptDeltaPayloadForSelectedCase(payload, "selected-1"), payload);
+  }
 });

@@ -11,6 +11,7 @@ import {
   upsertRecordInCase,
 } from "../domain/caseDomain.js";
 import { buildGptV3Preview, ingestGptV3Delta } from "./gptDeltaV3.js";
+import { validateGptDeltaRevision, withGptDeltaReceipt } from "./gptDeltaRevision.js";
 
 const SUPPORTED_PATCH_SECTIONS = ["actionSummary", "strategy"];
 const SUPPORTED_V2_PATCH_SECTIONS = ["incidents", "evidence", "documents", "ledger", "strategy"];
@@ -818,6 +819,9 @@ export function ingestGptStrategyDelta(caseItem, payload) {
     return { ok: false, reason: "GPT delta target case does not match the provided case." };
   }
 
+  const revisionCheck = validateGptDeltaRevision(caseItem, payload);
+  if (!revisionCheck.ok) return revisionCheck;
+
   const updatedAt = new Date().toISOString();
   let updatedCase = caseItem;
   const warnings = [...(normalized.warnings || [])];
@@ -852,7 +856,7 @@ export function ingestGptStrategyDelta(caseItem, payload) {
     updatedCase = nextCase;
   }
 
-  return { ok: true, case: updatedCase, warnings };
+  return { ok: true, case: withGptDeltaReceipt(updatedCase, payload), warnings };
 }
 
 function defaultEvidenceAvailability() {
@@ -887,6 +891,21 @@ function buildCreatedRecordPreview(recordType, record, planned, tempIdMap) {
   };
 }
 
+function isExactCalendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validateIncidentDates(source, label, creating = false) {
+  const supplied = ["date", "eventDate"].filter((field) => Object.hasOwn(source, field));
+  if (creating && !supplied.length) return `${label} requires an exact, verified incident date (YYYY-MM-DD). Leave this incident for manual review if the event date is unknown.`;
+  if (!supplied.length) return "";
+  if (supplied.some((field) => !isExactCalendarDate(source[field]))) return `${label} requires a valid exact incident date (YYYY-MM-DD); unknown or invalid dates require manual review.`;
+  if (supplied.length === 2 && source.date !== source.eventDate) return `${label} has conflicting date and eventDate values; confirm the actual event date before importing.`;
+  return "";
+}
+
 function createRecordInput(planned, tempIdMap) {
   const item = planned.item || {};
   const common = {
@@ -902,7 +921,8 @@ function createRecordInput(planned, tempIdMap) {
     return {
       ...common,
       title: safeText(item.title).trim(),
-      date: item.date || item.eventDate || "",
+      date: item.date || item.eventDate,
+      eventDate: item.date || item.eventDate,
       description: item.description || "",
       notes: item.notes || "",
       availability: defaultEvidenceAvailability(),
@@ -994,7 +1014,7 @@ export function ingestGptCreateDelta(caseItem, payload) {
 
   return {
     ok: true,
-    case: updatedCase,
+    case: withGptDeltaReceipt(updatedCase, payload),
     warnings,
     createdRecords,
     tempIdMappings,
@@ -1019,6 +1039,8 @@ export function validateGptDeltaTarget(caseItem, payload = {}, allowedVersions =
     return { ok: false, reason: "GPT delta target case does not match the provided case." };
   }
 
+  const revisionCheck = validateGptDeltaRevision(caseItem, payload);
+  if (!revisionCheck.ok) return revisionCheck;
   return { ok: true, caseId };
 }
 
@@ -1080,6 +1102,11 @@ export function normalizeGptCreateDelta(caseItem, payload = {}) {
 
     const fieldError = validateGptDeltaFields(section, normalizedItem, `${section}.create item ${index + 1}`);
     if (fieldError) return { ok: false, reason: fieldError };
+
+    if (section === "incidents") {
+      const dateError = validateIncidentDates(normalizedItem, `${section}.create item ${index + 1}`, true);
+      if (dateError) return { ok: false, reason: dateError };
+    }
 
     const title = getCreateTitle(section, normalizedItem);
     if (!title) {
@@ -1284,6 +1311,14 @@ export function normalizeGptV2Delta(caseItem, payload = {}) {
     const fieldError = validateGptDeltaFields(section, normalizedPatch, `${section}.patch ${recordId}`);
     if (fieldError) return { ok: false, reason: fieldError };
 
+    if (section === "incidents") {
+      const dateError = validateIncidentDates(normalizedPatch, `${section}.patch ${recordId}`);
+      if (dateError) return { ok: false, reason: dateError };
+      if (!(Object.hasOwn(normalizedPatch, "date") || Object.hasOwn(normalizedPatch, "eventDate")) && !isExactCalendarDate(existingRecord.date)) {
+        return { ok: false, reason: `${section}.patch ${recordId} has no valid existing incident date; confirm the actual event date before importing.` };
+      }
+    }
+
     const invalidArrayFields = Object.keys(normalizedPatch).filter((field) =>
       ARRAY_PATCH_FIELDS.includes(field) && !Array.isArray(normalizedPatch[field])
     );
@@ -1422,6 +1457,11 @@ function applyGptRecordPatch(updatedCase, planned, tempIdMap) {
   if (!currentRecord) return { case: updatedCase, record: null };
 
   const resolvedPatch = resolvePatch(planned.patch, tempIdMap);
+  if (planned.section === "incidents" && (Object.hasOwn(resolvedPatch, "date") || Object.hasOwn(resolvedPatch, "eventDate"))) {
+    const date = resolvedPatch.date || resolvedPatch.eventDate;
+    resolvedPatch.date = date;
+    resolvedPatch.eventDate = date;
+  }
 
   if (["incidents", "evidence", "strategy"].includes(planned.section)) {
     const input = {
@@ -1482,7 +1522,7 @@ export function ingestGptV2Delta(caseItem, payload) {
 
   return {
     ok: true,
-    case: updatedCase,
+    case: withGptDeltaReceipt(updatedCase, payload),
     warnings: createResult.warnings,
     createdRecords: createResult.createdRecords,
     tempIdMappings: createResult.tempIdMappings,
@@ -1555,7 +1595,7 @@ export function ingestGptDelta(caseItem, payload) {
     return { ok: false, reason: "GPT delta has no supported patch sections." };
   }
 
-  return { ok: true, case: updatedCase, warnings };
+  return { ok: true, case: withGptDeltaReceipt(updatedCase, payload), warnings };
 }
 
 function formatPreviewValue(value) {
@@ -1677,29 +1717,7 @@ export function buildGptDeltaPreview(payload, currentCase, updatedCase, resultMe
   };
 }
 
-export function prepareGptDeltaPayloadForSelectedCase(payload, selectedCaseId) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
-
-  const target = payload.target;
-  if (target != null && (typeof target !== "object" || Array.isArray(target))) {
-    return payload;
-  }
-
-  const currentCaseId = String(selectedCaseId || "");
-  const incomingCaseId = target?.caseId;
-  const shouldUseSelectedCaseId =
-    incomingCaseId == null ||
-    (typeof incomingCaseId === "string" && ["", "AUTO"].includes(incomingCaseId.trim().toUpperCase()));
-
-  if (!shouldUseSelectedCaseId || !currentCaseId) {
-    return payload;
-  }
-
-  return {
-    ...payload,
-    target: {
-      ...(target || {}),
-      caseId: currentCaseId,
-    },
-  };
+export function prepareGptDeltaPayloadForSelectedCase(payload) {
+  // Do not silently bind an ambiguous external package to whichever case is open.
+  return payload;
 }

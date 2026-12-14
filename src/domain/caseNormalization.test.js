@@ -173,7 +173,7 @@ test("AUDIT-001: full backup JSON, restore, import normalization, same-case merg
 test("AUDIT-001: valid GPT v3 Strategy/Watch updates preserve unrelated Issues through save/reload", async () => {
   const raw = richCase();
   const result = ingestGptDelta(raw, {
-    app: "proveit", contractVersion: "gpt-delta-3.0", target: { caseId: raw.id },
+    app: "proveit", contractVersion: "gpt-delta-3.0", target: { caseId: raw.id, baseRevision: 1 },
     operations: { patch: {
       strategy: [{ id: "strategy-member", patch: { title: "Updated strategy" } }],
       watchItems: [{ id: "watchItems-member", patch: { title: "Updated concern" } }],

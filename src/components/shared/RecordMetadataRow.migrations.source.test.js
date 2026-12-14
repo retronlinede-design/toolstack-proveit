@@ -33,9 +33,13 @@ test("Watch preserves general metadata values in order while relationships use R
 });
 
 test("Documents preserves date category source and count metadata", () => {
-  assert.ok(documents.indexOf('key: "document-date"') < documents.indexOf('key: "document-type"'));
-  assert.ok(documents.indexOf('key: "document-type"') < documents.indexOf('key: "source"'));
-  assert.match(documents, /doc\.documentDate \|\| "No date"/);
+  assert.match(documents, /RecordBadge variant="type"[^>]*>\{doc\.category \|\| "other"\}/);
+  const metadataKeys = ["document-date", "source", "attachment-count", "linked-count"];
+  for (const [index, key] of metadataKeys.entries()) {
+    assert.ok(documents.includes(`key: "${key}"`));
+    if (index) assert.ok(documents.indexOf(`key: "${metadataKeys[index - 1]}"`) < documents.indexOf(`key: "${key}"`));
+  }
+  assert.match(documents, /doc\.documentDate \|\| "Not recorded"/);
   assert.match(documents, /attachmentCount/);
   assert.match(documents, /linkedCount/);
 });

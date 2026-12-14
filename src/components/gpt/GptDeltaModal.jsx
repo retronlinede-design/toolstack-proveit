@@ -49,7 +49,7 @@ export default function GptDeltaModal({
       <div className="space-y-4">
           <div className="proveit-gpt-delta-notice rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
             Do not include attachments, binary payloads, files, dataUrl, backupDataUrl, delete operations, schema changes, unsupported fields, guessed IDs, or partial array append instructions.
-            If a record already exists, patch it instead of creating a new one. Duplicate-risk warnings are shown before apply.
+            Use the exact target.caseId and target.baseRevision from a fresh CURRENT_CASE.json export. Stale, missing or already-applied revisions are rejected. New incidents require a verified YYYY-MM-DD event date; leave unknown dates for manual review. If a record already exists, patch it instead of creating a new one.
             Enums: importance = unreviewed/critical/strong/supporting/weak; evidence relevance = high/medium/low.
           </div>
           <p className="proveit-gpt-delta-contract-copy text-xs leading-5">gpt-delta-1.0 supports only actionSummary and strategy patches. gpt-delta-2.0 supports incident, evidence, document, and ledger creates, plus incident, evidence, document, ledger, and strategy patches. gpt-delta-3.0 supports structured Strategy patches and controlled To Watch create, patch, and observation-append operations. Use sequence-group-delta-1.0 for Issue cleanup.</p>
@@ -60,7 +60,7 @@ export default function GptDeltaModal({
             id="gpt-delta-input"
             value={text}
             onChange={onChangeText}
-            placeholder='{"app":"proveit","contractVersion":"gpt-delta-1.0","target":{"caseId":"..."},"operations":{"patch":{}}}'
+            placeholder='{"app":"proveit","contractVersion":"gpt-delta-1.0","target":{"caseId":"...","baseRevision":1},"operations":{"patch":{}}}'
               className="proveit-gpt-delta-input min-h-52 w-full rounded-lg border p-3 font-mono text-sm"
             />
           </label>

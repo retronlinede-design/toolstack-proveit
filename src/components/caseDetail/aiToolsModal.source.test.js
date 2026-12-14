@@ -98,7 +98,7 @@ test("AI Workspace preserves Issue identity but disables a stale scoped handoff"
   assert.match(caseDetail, /if \(timelineIssueOptions\.some\(\(issue\) => issue\.id === aiToolsSequenceGroup\)\) return/);
   assert.match(caseDetail, /setAiToolsSequenceGroup\(""\)/);
   assert.match(caseDetail, /The selected Issue is no longer available\. Choose an Issue before creating an Issue-scoped handoff\./);
-  assert.match(workspace, /activeToolNeedsIssue && !selectedIssue/);
+  assert.match(workspace, /\(activeToolNeedsIssue \|\| inspectorUsesIssue\) && !selectedIssue/);
   assert.match(workspace, /disabled=\{disabledForMissingIssue\}/);
 });
 

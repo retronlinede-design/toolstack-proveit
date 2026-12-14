@@ -12,7 +12,7 @@ function caseItem() {
   };
 }
 
-const delta = (operations) => ({ app: "proveit", contractVersion: "gpt-delta-3.0", target: { caseId: "case-1" }, operations });
+const delta = (operations) => ({ app: "proveit", contractVersion: "gpt-delta-3.0", target: { caseId: "case-1", baseRevision: 1 }, operations });
 
 test("v3 patches every structured Strategy field with replacement semantics", () => {
   const result = ingestGptDelta(caseItem(), delta({ patch: { strategy: [{ id: "str-1", patch: {
