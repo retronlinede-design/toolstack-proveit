@@ -10,11 +10,11 @@ const hasReceipt = (caseItem, baseRevision) => (Array.isArray(caseItem?.auditLog
 export function validateGptDeltaRevision(caseItem, payload) {
   const baseRevision = payload?.target?.baseRevision;
   if (!Number.isSafeInteger(baseRevision) || baseRevision < INITIAL_CASE_REVISION) {
-    return { ok: false, reason: "GPT delta target.baseRevision must be a positive integer from the current CURRENT_CASE.json export. Export a fresh snapshot and regenerate the update." };
+    return { ok: false, reason: "GPT delta target.baseRevision must be a positive integer from the current CURRENT_CASE.json export or Copy Case Update Context. Copy fresh context and regenerate the update." };
   }
   const currentRevision = getCaseRevision(caseItem) || INITIAL_CASE_REVISION;
   if (baseRevision !== currentRevision) {
-    return { ok: false, reason: `GPT delta is stale or mismatched: source revision ${baseRevision}, current case revision ${currentRevision}. Export a fresh snapshot and regenerate the update.` };
+    return { ok: false, reason: `GPT delta is stale or mismatched: source revision ${baseRevision}, current case revision ${currentRevision}. Copy fresh case update context or export a fresh snapshot and regenerate the update.` };
   }
   if (hasReceipt(caseItem, baseRevision)) {
     return { ok: false, reason: "A GPT update has already been applied or prepared against this case revision. Use a fresh saved case snapshot; do not replay the package." };
