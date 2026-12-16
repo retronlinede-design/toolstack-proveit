@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProveIt | Desktop storage pilot</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header><span class="brand">Prove<span>It</span></span><span class="mode">DEVELOPMENT TEST</span></header>
+  <main>
+    <div class="topline"><div><h1>Desktop storage pilot</h1><p>SQLite validation · Separate temporary workspace</p></div><div class="verified" id="verified">Checking database…</div></div>
+    <aside class="warning"><strong>Synthetic data only.</strong> This experimental vault is not encrypted. Your existing ProveIt cases and browser storage are not connected. Do not enter or import personal information.</aside>
+    <section class="metrics" aria-label="Storage summary">
+      <div><span>Cases</span><strong id="caseCount">—</strong></div>
+      <div><span>Incidents</span><strong id="incidentCount">—</strong></div>
+      <div><span>Original files</span><strong id="originalCount">—</strong></div>
+      <div><span>Case revision</span><strong id="revision">—</strong></div>
+    </section>
+    <section class="card">
+      <h2>Validation sequence</h2>
+      <div class="step"><div><b>Save a generated incident</b><p>Commit a record and its original file in one transaction.</p></div><button data-action="saveSample">Save sample</button></div>
+      <div class="step"><div><b>Reopen database</b><p id="reopenState">Check committed records and file hashes after closing SQLite.</p></div><button data-action="reopen">Reopen</button></div>
+      <div class="step"><div><b>Create checkpoint</b><p id="checkpointState">Write and verify a separate database checkpoint.</p></div><button data-action="checkpoint">Checkpoint</button></div>
+      <div class="step"><div><b>Restore a separate copy</b><p id="restoreState">Verify the checkpoint without replacing the active vault.</p></div><button data-action="restoreCheck">Test restore</button></div>
+    </section>
+    <section class="result" aria-live="polite"><span>Latest result</span><p id="message">Starting isolated test workspace…</p></section>
+  </main>
+</body>
+</html>
