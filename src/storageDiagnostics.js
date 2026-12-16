@@ -38,8 +38,21 @@ export function getLocalStorageDiagnostics() {
   };
 }
 
-export async function getStorageDiagnostics() {
-  const { dbPromise } = await import("./db.js");
+export async function getBrowserStorageInfo(storage = globalThis.navigator?.storage) {
+  const info = { persistent: null, usageBytes: null, quotaBytes: null, canRequestPersistence: typeof storage?.persist === "function" };
+  try { if (typeof storage?.persisted === "function") info.persistent = await storage.persisted(); } catch { /* unavailable */ }
+  try {
+    if (typeof storage?.estimate === "function") {
+      const estimate = await storage.estimate();
+      if (Number.isFinite(estimate?.usage)) info.usageBytes = estimate.usage;
+      if (Number.isFinite(estimate?.quota)) info.quotaBytes = estimate.quota;
+    }
+  } catch { /* unavailable */ }
+  return info;
+}
+
+export async function getStorageDiagnostics({ includeBrowserInfo = false } = {}) {
+  const { dbPromise, getDbLifecycleDiagnostics } = await import("./db.js");
   const db = await dbPromise;
   const recordCounts = {};
 
@@ -50,9 +63,33 @@ export async function getStorageDiagnostics() {
   }
   return {
     dbName: DB_NAME,
-    dbVersion: DB_VERSION,
+    dbVersion: db.version ?? DB_VERSION,
+    observedAt: new Date().toISOString(),
+    origin: globalThis.location?.origin || "",
+    databaseLifecycle: getDbLifecycleDiagnostics(),
+    ...(includeBrowserInfo ? { browserStorage: await getBrowserStorageInfo() } : {}),
     objectStoreNames: Array.from(db.objectStoreNames),
     recordCounts,
     localStorage: getLocalStorageDiagnostics(),
+  };
+}
+
+// Never include attachment names, case titles, IDs, records, PIN data or
+// rescue payloads in the shareable diagnostics report.
+export function buildShareableStorageDiagnostics(diagnostics, backupMeta) {
+  return {
+    ...diagnostics,
+    lastBackup: backupMeta ? {
+      timestamp: backupMeta.timestamp ?? null,
+      caseCount: backupMeta.caseCount ?? null,
+      complete: backupMeta.complete ?? null,
+      empty: backupMeta.empty === true,
+      binaryData: {
+        expected: backupMeta.binaryData?.expected ?? null,
+        included: backupMeta.binaryData?.included ?? null,
+        missing: backupMeta.binaryData?.missing ?? null,
+        failed: backupMeta.binaryData?.failed ?? null,
+      },
+    } : null,
   };
 }
