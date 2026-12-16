@@ -161,14 +161,14 @@ test("AUDIT-003: older envelope missing newer fields preserves planning, Watch, 
 });
 
 test("AUDIT-003: remapped imported bytes win while omitted record metadata and released bytes are cleaned", async () => {
-  const payload = { exportType: "FULL_BACKUP_CASE", data: { cases: [{ id: "case", evidence: [{ id: "e", attachments: [{ id: "att", storage: { imageId: "local-image" }, backupDataUrl: "IMPORTED" }] }] }] } };
+  const payload = { exportType: "FULL_BACKUP_CASE", data: { cases: [{ id: "case", evidence: [{ id: "e", attachments: [{ id: "att", storage: { imageId: "local-image" }, backupDataUrl: "data:application/octet-stream;base64," + btoa("IMPORTED") }] }] }] } };
   const result = await restoreMergeReload(payload);
   const record = result.reloaded.evidence.find((item) => item.id === "e");
   assert.equal(record.description, "Rich");
   assert.equal(record.sequenceGroupId, "issue-nine");
   assert.equal(record.attachments[0].storage.imageId, "fresh-1");
   assert.equal(result.images.has("local-image"), false);
-  assert.equal(result.images.get("fresh-1").dataUrl, "IMPORTED");
+  assert.equal(result.images.get("fresh-1").dataUrl, "data:application/octet-stream;base64," + btoa("IMPORTED"));
   assert.deepEqual(result.deleted, ["local-image"]);
 });
 

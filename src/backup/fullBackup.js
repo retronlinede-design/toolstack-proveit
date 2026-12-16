@@ -1,3 +1,4 @@
+import { attachmentSha256, inspectAttachmentDataUrl } from "./attachmentIntegrity.js";
 import { createRestoreSession } from "./restoreSession.js";
 
 function createBinaryDataStats() {
@@ -32,18 +33,40 @@ function recordMissingBinary(stats, att, imageId, reason) {
   });
 }
 
-export async function buildFullBackupAttachment(att, { getImageById, binaryDataStats } = {}) {
+// One read and one sequential hash per unique binary in a backup. Preserve
+// reference-level counts for compatibility with the existing backup contract.
+function createBackupBinaryReader(getImageById) {
+  const cache = new Map();
+  let queue = Promise.resolve();
+  return (imageId) => {
+    if (!cache.has(imageId)) {
+      const reading = queue.then(async () => {
+        const stored = await getImageById(imageId);
+        if (!stored?.dataUrl) return null;
+        return { dataUrl: stored.dataUrl, sha256: await attachmentSha256(stored.dataUrl) };
+      });
+      cache.set(imageId, reading);
+      queue = reading.catch(() => {});
+    }
+    return cache.get(imageId);
+  };
+}
+
+export async function buildFullBackupAttachment(att, { getImageById, binaryDataStats, readBackupBinary } = {}) {
   if (!att) return att;
-
   const cloned = { ...att };
-
-  const imageId = att.storage?.imageId;
+  // Never reuse stale backup-only bytes or a previous digest.
+  delete cloned.backupDataUrl;
+  delete cloned.backupSha256;
+  const imageId = att.storage?.imageId || att.imageId;
   if (imageId) {
     if (binaryDataStats) binaryDataStats.expected += 1;
     try {
-      const stored = await getImageById(imageId);
-      if (stored && stored.dataUrl) {
+      const stored = await (readBackupBinary || createBackupBinaryReader(getImageById))(imageId);
+      if (stored) {
+        inspectAttachmentDataUrl(stored.dataUrl, att);
         cloned.backupDataUrl = stored.dataUrl;
+        cloned.backupSha256 = stored.sha256;
         if (binaryDataStats) binaryDataStats.included += 1;
       } else if (binaryDataStats) {
         recordMissingBinary(binaryDataStats, att, imageId, "missing");
@@ -56,7 +79,6 @@ export async function buildFullBackupAttachment(att, { getImageById, binaryDataS
       }
     }
   }
-
   return cloned;
 }
 
@@ -110,12 +132,7 @@ export async function buildFullBackupCase(caseItem, deps = {}) {
   );
 
   cloned.documents = await Promise.all(
-    (caseItem.documents || []).map(async (doc) => ({
-      ...doc,
-      attachments: await Promise.all(
-        (doc.attachments || []).map((att) => buildFullBackupAttachment(att, deps))
-      ),
-    }))
+    (caseItem.documents || []).map((doc) => buildFullBackupRecord(doc, deps))
   );
 
   return cloned;
@@ -150,6 +167,7 @@ export async function restoreFullBackupAttachment(att, ownerId, deps = {}) {
     // A failed restore must never move backup-only bytes into canonical case
     // data. The original backup remains the recovery source for partial imports.
     delete cloned.backupDataUrl;
+    delete cloned.backupSha256;
     if (requireCompleteBinaries) {
       const failure = new Error(`Complete backup restore could not restore required attachment binary: ${att?.id || binaryReference || "unknown attachment"}.`);
       failure.cause = error;
@@ -159,7 +177,7 @@ export async function restoreFullBackupAttachment(att, ownerId, deps = {}) {
 
   const session = deps.restoreSession || createRestoreSession(deps, [{ attachments: [att] }]);
   if (!session.hasPayload(att)) {
-    if (requireCompleteBinaries && binaryReference) {
+    if (binaryReference) {
       recordFailure(new Error("Backup payload does not contain the referenced attachment binary."));
     }
     return cloned;
@@ -176,6 +194,7 @@ export async function restoreFullBackupAttachment(att, ownerId, deps = {}) {
     if (Object.hasOwn(cloned, "imageId")) cloned.imageId = imageId;
     // Remove backupDataUrl after restoring to keep the attachment clean
     delete cloned.backupDataUrl;
+    delete cloned.backupSha256;
   } catch (err) {
     recordFailure(err);
     console.error("Failed to restore attachment to IndexedDB", att?.id, err);
@@ -215,19 +234,7 @@ export async function restoreFullBackupRecord(record, deps = {}) {
 }
 
 export async function restoreFullBackupDocument(doc, deps = {}) {
-  deps = { ...deps, restoreSession: deps.restoreSession || createRestoreSession(deps, [doc]) };
-  if (!doc) return doc;
-
-  const cloned = { ...doc };
-  const ownerId = doc.id || deps.generateId();
-
-  if (Object.hasOwn(doc, "attachments")) {
-    cloned.attachments = await Promise.all(
-      (doc.attachments || []).map((att) => restoreFullBackupAttachment(att, ownerId, deps))
-    );
-  }
-
-  return cloned;
+  return restoreFullBackupRecord(doc, deps);
 }
 
 export async function restoreFullBackupCase(caseItem, deps = {}) {
@@ -273,7 +280,7 @@ export async function buildFullBackupAllPayload({
 } = {}, deps = {}) {
   const binaryDataStats = createBinaryDataStats();
   const backupFolders = Array.isArray(folders) ? folders : [];
-  const backupDeps = { ...deps, binaryDataStats };
+  const backupDeps = { ...deps, binaryDataStats, readBackupBinary: createBackupBinaryReader(deps.getImageById) };
   const backupCases = await Promise.all((cases || []).map((caseItem) => buildFullBackupCase(caseItem, backupDeps)));
   const backupQuickCaptures = await Promise.all((quickCaptures || []).map((capture) => buildFullBackupQuickCapture(capture, backupDeps)));
   const binaryData = finalizeBinaryDataStats(binaryDataStats);
@@ -281,6 +288,7 @@ export async function buildFullBackupAllPayload({
   return {
     app: "proveit",
     contractVersion: "2.0",
+    attachmentIntegrity: "sha256-v1",
     exportType: "FULL_BACKUP_ALL",
     exportedAt: new Date().toISOString(),
     importable: true,
@@ -315,12 +323,13 @@ export async function buildFullBackupCasePayload({
   }
 
   const binaryDataStats = createBinaryDataStats();
-  const backupCase = await buildFullBackupCase(caseItem, { ...deps, binaryDataStats });
+  const backupCase = await buildFullBackupCase(caseItem, { ...deps, binaryDataStats, readBackupBinary: createBackupBinaryReader(deps.getImageById) });
   const finalBinaryData = finalizeBinaryDataStats(binaryDataStats);
 
   return {
     app: "proveit",
     contractVersion: "2.0",
+    attachmentIntegrity: "sha256-v1",
     exportType: "FULL_BACKUP_CASE",
     exportedAt: new Date().toISOString(),
     importable: true,

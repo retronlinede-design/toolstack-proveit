@@ -4,6 +4,7 @@
 // - evidence store is legacy/transitional and is not the canonical source
 // - all live case updates must end in saveCase(updatedCase)
 
+import { attachmentsIn } from "./backup/attachmentIntegrity.js";
 import { STORE_NAMES } from "./dbConstants.js";
 import { getCaseRevision, INITIAL_CASE_REVISION } from "./domain/caseRevision.js";
 import { classifyReportLibrary, reportLibraryValuesEqual, validateReportLibraryIntegrity } from "./report/reportLibrary.js";
@@ -154,15 +155,50 @@ async function validateExistingIntelligenceLibraryBeforeWrite(db, caseItem, opti
   await validateCaseIntelligenceLibraryForWrite(candidateCase, { allowUnsupported: true });
 }
 
-async function deleteUnreferencedImageCandidates(caseStore, imageStore, candidateImageIds) {
+const QUICK_CAPTURES_STORAGE_KEY = "toolstack.proveit.v1.captures";
+
+// Quick captures are still stored separately. In the interim, protect their
+// persisted references and fail closed (retain binaries) if storage cannot be read.
+function getPersistedCaptureImageIds() {
+  try {
+    const raw = globalThis.localStorage?.getItem(QUICK_CAPTURES_STORAGE_KEY);
+    if (!raw) return new Set();
+    const captures = JSON.parse(raw);
+    if (!Array.isArray(captures)) return null;
+    return new Set(captures.flatMap((capture) => [...collectEmbeddedCaseImageIds(capture)]));
+  } catch {
+    return null;
+  }
+}
+
+function hasLegacyEvidenceStore(db) {
+  return db.objectStoreNames?.contains?.(STORE_NAMES.evidence) === true;
+}
+
+function caseImageStoreNames(db) {
+  return [STORE_NAMES.cases, STORE_NAMES.images, ...(hasLegacyEvidenceStore(db) ? [STORE_NAMES.evidence] : [])];
+}
+
+async function deleteUnreferencedImageCandidates(caseStore, imageStore, candidateImageIds, evidenceStore = null) {
   if (!imageStore || candidateImageIds.size === 0) return;
-  const referencedImageIds = new Set();
+  const referencedImageIds = getPersistedCaptureImageIds();
+  if (!referencedImageIds) return;
   const persistedCases = await caseStore.getAll();
   for (const persistedCase of persistedCases) {
     for (const imageId of collectEmbeddedCaseImageIds(persistedCase)) referencedImageIds.add(imageId);
   }
+  const legacyRows = evidenceStore ? await evidenceStore.getAll() : [];
+  const legacyIds = new Set(legacyRows.map((row) => row.id));
+  for (const row of legacyRows) {
+    for (const imageId of collectEmbeddedCaseImageIds(row)) referencedImageIds.add(imageId);
+  }
   for (const imageId of candidateImageIds) {
-    if (!referencedImageIds.has(imageId)) await imageStore.delete(imageId);
+    if (referencedImageIds.has(imageId)) continue;
+    if (legacyIds.size > 0) {
+      const image = await imageStore.get(imageId);
+      if (legacyIds.has(image?.evidenceId)) continue;
+    }
+    await imageStore.delete(imageId);
   }
 }
 
@@ -277,25 +313,50 @@ export async function getAllCases() {
   return db.getAll(STORE_NAMES.cases);
 }
 
+// Read cases and every referenced original under one IndexedDB read-only
+// transaction. Hashing and JSON creation happen after the transaction closes.
+// Folders and quick captures still live outside IndexedDB until the vault migration.
+export async function readBackupSnapshotFromDb(db, { caseId = null, quickCaptures = [] } = {}) {
+  const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.images], "readonly");
+  try {
+    const caseStore = tx.objectStore(STORE_NAMES.cases);
+    const imageStore = tx.objectStore(STORE_NAMES.images);
+    const cases = caseId == null ? await caseStore.getAll() : [await caseStore.get(caseId)].filter(Boolean);
+    const ids = new Set([...cases, ...quickCaptures].flatMap((item) => [...collectEmbeddedCaseImageIds(item)]));
+    const images = new Map(await Promise.all([...ids].map(async (id) => [id, await imageStore.get(id)])));
+    await tx.done;
+    return { cases, getImageById: async (id) => images.get(id) };
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted or completed */ }
+    try { await tx.done; } catch { /* preserve original error */ }
+    throw error;
+  }
+}
+
+export async function readBackupSnapshot(options = {}) {
+  return readBackupSnapshotFromDb(await getDb(), options);
+}
+
 export async function saveCaseToDb(db, caseItem, options = {}) {
   await validateCaseReportLibraryForWrite(caseItem);
   await validateCaseIntelligenceLibraryForWrite(caseItem, { allowUnsupported: true });
   await validateExistingIntelligenceLibraryBeforeWrite(db, caseItem, options);
-  const save = async (caseStore, imageStore) => {
+  const save = async (caseStore, imageStore, evidenceStore = null) => {
     const existingCase = caseItem?.id ? await caseStore.get(caseItem.id) : null;
     const { committedCase, candidateImageIds } = prepareCommittedCase(existingCase, caseItem, options);
     await caseStore.put(committedCase);
-    await deleteUnreferencedImageCandidates(caseStore, imageStore, new Set(candidateImageIds));
+    await deleteUnreferencedImageCandidates(caseStore, imageStore, new Set(candidateImageIds), evidenceStore);
     return committedCase;
   };
 
   let committedCase;
   if (typeof db.transaction === "function") {
-    const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.images], "readwrite");
+    const tx = db.transaction(caseImageStoreNames(db), "readwrite");
     try {
       committedCase = await save(
         tx.objectStore(STORE_NAMES.cases),
-        tx.objectStore(STORE_NAMES.images)
+        tx.objectStore(STORE_NAMES.images),
+        hasLegacyEvidenceStore(db) ? tx.objectStore(STORE_NAMES.evidence) : null
       );
       await tx.done;
     } catch (error) {
@@ -354,12 +415,37 @@ export async function saveCasesAndImagesToDb(db, caseItems = [], imageItems = []
     await validateCaseIntelligenceLibraryForWrite(caseItem);
   }));
 
-  const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.images], "readwrite");
+  const tx = db.transaction(caseImageStoreNames(db), "readwrite");
   try {
     const caseStore = tx.objectStore(STORE_NAMES.cases);
     const imageStore = tx.objectStore(STORE_NAMES.images);
     const existingCases = await Promise.all(cases.map((caseItem) => caseStore.get(caseItem.id)));
-    const prepared = cases.map((caseItem, index) => prepareCommittedCase(existingCases[index], caseItem, options));
+    const baseline = Array.isArray(options.expectedCases)
+      ? new Map(options.expectedCases.map((item) => [item.id, item]))
+      : null;
+    const prepared = cases.map((caseItem, index) => {
+      const current = existingCases[index];
+      if (!baseline) return prepareCommittedCase(current, caseItem, options);
+      const expected = baseline.get(caseItem.id);
+      if (Boolean(current) !== Boolean(expected) ||
+          getCaseRevision(current) !== getCaseRevision(expected) ||
+          (current && hasMaterialCaseChange(expected, current))) {
+        throw new CaseRevisionConflictError({
+          caseId: caseItem.id, expectedRevision: getCaseRevision(expected),
+          actualRevision: getCaseRevision(current), operation: options.operation || "restore",
+        });
+      }
+      // The incoming revision describes the imported history, not the
+      // optimistic-concurrency expectation at this local write boundary.
+      if (!current) return prepareCommittedCase(current, caseItem, options);
+      const preparedCase = prepareCommittedCase(current, { ...caseItem, revision: getCaseRevision(current) }, options);
+      const importedRevision = getCaseRevision(caseItem);
+      if (importedRevision != null && importedRevision > (getCaseRevision(current) || 0)) {
+        if (importedRevision === Number.MAX_SAFE_INTEGER) throw new Error("Imported case revision cannot be safely advanced.");
+        preparedCase.committedCase.revision = importedRevision + 1;
+      }
+      return preparedCase;
+    });
 
     // Insert-only attachment writes preserve collision safety. Any failure aborts
     // this transaction before a restored case can become visible.
@@ -367,7 +453,7 @@ export async function saveCasesAndImagesToDb(db, caseItems = [], imageItems = []
     for (const item of prepared) await caseStore.put(item.committedCase);
 
     const candidateImageIds = new Set(prepared.flatMap((item) => item.candidateImageIds));
-    await deleteUnreferencedImageCandidates(caseStore, imageStore, candidateImageIds);
+    await deleteUnreferencedImageCandidates(caseStore, imageStore, candidateImageIds, hasLegacyEvidenceStore(db) ? tx.objectStore(STORE_NAMES.evidence) : null);
     await tx.done;
 
     prepared.forEach((item, index) => Object.assign(cases[index], item.committedCase));
@@ -383,69 +469,49 @@ export async function saveCasesAndImages(caseItems = [], imageItems = [], option
   return saveCasesAndImagesToDb(await getDb(), caseItems, imageItems, options);
 }
 
-function collectAttachmentImageIds(attachments, imageIds) {
-  if (!Array.isArray(attachments)) return;
-
-  for (const attachment of attachments) {
-    const imageId = attachment?.storage?.imageId;
-    if (imageId) imageIds.add(imageId);
-  }
-}
-
 export function collectEmbeddedCaseImageIds(caseItem) {
   const imageIds = new Set();
-  if (!caseItem || typeof caseItem !== "object") return imageIds;
-
-  for (const recordType of ["evidence", "incidents", "tasks", "strategy", "watchItems"]) {
-    const records = Array.isArray(caseItem[recordType]) ? caseItem[recordType] : [];
-    for (const record of records) {
-      collectAttachmentImageIds(record?.attachments, imageIds);
-
-      if (recordType === "evidence") {
-        collectAttachmentImageIds(record?.availability?.digital?.files, imageIds);
-      }
-    }
+  for (const attachment of attachmentsIn(caseItem)) {
+    const imageId = attachment?.storage?.imageId || attachment?.imageId;
+    if (imageId) imageIds.add(imageId);
   }
-
-  const documents = Array.isArray(caseItem.documents) ? caseItem.documents : [];
-  for (const document of documents) {
-    collectAttachmentImageIds(document?.attachments, imageIds);
-  }
-
   return imageIds;
 }
 
-export async function deleteCaseFromDb(db, caseId) {
-  const caseItem = await db.get(STORE_NAMES.cases, caseId);
-  const candidateImageIds = collectEmbeddedCaseImageIds(caseItem);
-  const deletedImageIds = new Set();
-
-  const evidenceItems = await db.getAllFromIndex(STORE_NAMES.evidence, "caseId", caseId);
+async function deleteCaseWithStores(caseStore, evidenceStore, imageStore, caseId) {
+  const caseItem = await caseStore.get(caseId);
+  const candidates = collectEmbeddedCaseImageIds(caseItem);
+  const evidenceItems = await evidenceStore.index("caseId").getAll(caseId);
   for (const item of evidenceItems) {
-    const images = await db.getAllFromIndex(STORE_NAMES.images, "evidenceId", item.id);
-    for (const img of images) {
-      await db.delete(STORE_NAMES.images, img.id);
-      deletedImageIds.add(img.id);
-    }
-    await db.delete(STORE_NAMES.evidence, item.id);
+    for (const id of collectEmbeddedCaseImageIds(item)) candidates.add(id);
+    const images = await imageStore.index("evidenceId").getAll(item.id);
+    for (const img of images) candidates.add(img.id);
+    await evidenceStore.delete(item.id);
   }
+  await caseStore.delete(caseId);
+  await deleteUnreferencedImageCandidates(caseStore, imageStore, candidates, evidenceStore);
+}
 
-  await db.delete(STORE_NAMES.cases, caseId);
-
-  if (candidateImageIds.size === 0) return;
-
-  const remainingReferencedImageIds = new Set();
-  const remainingCases = await db.getAll(STORE_NAMES.cases);
-  for (const remainingCase of remainingCases) {
-    for (const imageId of collectEmbeddedCaseImageIds(remainingCase)) {
-      remainingReferencedImageIds.add(imageId);
-    }
+export async function deleteCaseFromDb(db, caseId) {
+  if (typeof db.transaction !== "function") {
+    // Compatibility for isolated test doubles; production requires the
+    // real three-store IndexedDB transaction below.
+    const store = (name) => ({
+      get: (id) => db.get(name, id),
+      getAll: () => db.getAll(name),
+      delete: (id) => db.delete(name, id),
+      index: (key) => ({ getAll: (value) => db.getAllFromIndex(name, key, value) }),
+    });
+    return deleteCaseWithStores(store(STORE_NAMES.cases), store(STORE_NAMES.evidence), store(STORE_NAMES.images), caseId);
   }
-
-  for (const imageId of candidateImageIds) {
-    if (deletedImageIds.has(imageId)) continue;
-    if (remainingReferencedImageIds.has(imageId)) continue;
-    await db.delete(STORE_NAMES.images, imageId);
+  const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.evidence, STORE_NAMES.images], "readwrite");
+  try {
+    await deleteCaseWithStores(tx.objectStore(STORE_NAMES.cases), tx.objectStore(STORE_NAMES.evidence), tx.objectStore(STORE_NAMES.images), caseId);
+    await tx.done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted or completed */ }
+    try { await tx.done; } catch { /* preserve original error */ }
+    throw error;
   }
 }
 
@@ -472,13 +538,20 @@ export async function saveEvidence(evidenceItem) {
 
 export async function deleteEvidence(evidenceId) {
   const db = await getDb();
-
-  const images = await db.getAllFromIndex(STORE_NAMES.images, "evidenceId", evidenceId);
-  for (const img of images) {
-    await db.delete(STORE_NAMES.images, img.id);
+  const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.evidence, STORE_NAMES.images], "readwrite");
+  try {
+    const evidenceStore = tx.objectStore(STORE_NAMES.evidence);
+    const imageStore = tx.objectStore(STORE_NAMES.images);
+    const candidates = collectEmbeddedCaseImageIds(await evidenceStore.get(evidenceId));
+    for (const img of await imageStore.index("evidenceId").getAll(evidenceId)) candidates.add(img.id);
+    await evidenceStore.delete(evidenceId);
+    await deleteUnreferencedImageCandidates(tx.objectStore(STORE_NAMES.cases), imageStore, candidates, evidenceStore);
+    await tx.done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted or completed */ }
+    try { await tx.done; } catch { /* preserve original error */ }
+    throw error;
   }
-
-  await db.delete(STORE_NAMES.evidence, evidenceId);
 }
 
 export async function getImagesByEvidence(evidenceId) {
@@ -501,14 +574,23 @@ export async function addImage(imageItem) {
 }
 
 export async function deleteImage(imageId) {
-  const db = await getDb();
-  return db.delete(STORE_NAMES.images, imageId);
+  return deleteImages([imageId]);
 }
 
+// Cleanup callers may supply staged IDs after a save fails. Re-check live
+// references inside the same transaction instead of blindly deleting bytes.
 export async function deleteImages(imageIds = []) {
-  const uniqueImageIds = [...new Set((imageIds || []).filter(Boolean))];
-  for (const imageId of uniqueImageIds) {
-    await deleteImage(imageId);
+  const candidates = new Set((imageIds || []).filter(Boolean));
+  if (!candidates.size) return;
+  const db = await getDb();
+  const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.evidence, STORE_NAMES.images], "readwrite");
+  try {
+    await deleteUnreferencedImageCandidates(tx.objectStore(STORE_NAMES.cases), tx.objectStore(STORE_NAMES.images), candidates, tx.objectStore(STORE_NAMES.evidence));
+    await tx.done;
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted or completed */ }
+    try { await tx.done; } catch { /* preserve original error */ }
+    throw error;
   }
 }
 

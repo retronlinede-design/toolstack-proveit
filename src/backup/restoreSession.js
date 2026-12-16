@@ -1,49 +1,41 @@
-const sourceId = (attachment) => attachment?.storage?.imageId || attachment?.imageId || attachment?.id;
-
-// Only attachment locations supported by fullBackup's restore traversal.
-function attachmentsIn(value) {
-  const attachments = [...(value?.attachments || []), ...(value?.availability?.digital?.files || [])];
-  for (const collection of ["evidence", "incidents", "tasks", "strategy", "watchItems", "documents"]) {
-    for (const record of value?.[collection] || []) attachments.push(...attachmentsIn(record));
-  }
-  return attachments;
-}
+import { attachmentSourceId as sourceId, attachmentsIn, inspectBackupAttachments, inspectAttachmentDataUrl, attachmentSha256 } from "./attachmentIntegrity.js";
 
 export function createRestoreSession({ addImage, generateId, deleteImages, deferWrites = false } = {}, sources = []) {
-  const payloads = new Map();
+  const { payloads } = inspectBackupAttachments(sources);
   const pending = new Map();
   const created = new Set();
   const committed = new Set();
   const staged = new Map();
   let closed = false;
 
-  // Index bytes before parallel traversal so reference-only duplicates also remap.
-  for (const value of sources) {
-    for (const attachment of attachmentsIn(value)) {
-      const key = sourceId(attachment);
-      if (!key || !attachment.backupDataUrl) continue;
-      if (payloads.has(key) && payloads.get(key) !== attachment.backupDataUrl) {
-        throw new Error("Conflicting backup bytes for one imported image ID.");
-      }
-      payloads.set(key, attachment.backupDataUrl);
-    }
-  }
+  // Hash each unique original once, in a bounded-memory sequence.
+  let hashQueue = Promise.resolve();
 
   return {
     hasPayload(attachment) {
-      return !!attachment.backupDataUrl || payloads.has(sourceId(attachment));
+      return Object.hasOwn(attachment, "backupDataUrl") || payloads.has(sourceId(attachment) || attachment);
     },
     async restore(attachment, ownerId) {
       if (closed) throw new Error("Restore session is closed.");
       const key = sourceId(attachment) || attachment;
-      const dataUrl = attachment.backupDataUrl || payloads.get(key);
+      const payload = payloads.get(key) || { dataUrl: attachment.backupDataUrl, sha256: attachment.backupSha256 };
+      const { dataUrl, sha256 } = payload;
+      inspectAttachmentDataUrl(dataUrl, attachment);
       if (!pending.has(key)) {
         // The promise is registered before any asynchronous write completes.
         pending.set(key, (async () => {
+          if (sha256) {
+            const verification = hashQueue.then(async () => {
+              if (await attachmentSha256(dataUrl) !== sha256) throw new Error("Attachment checksum verification failed.");
+            });
+            hashQueue = verification.catch(() => {});
+            await verification;
+          }
           for (let attempt = 0; attempt < 10; attempt += 1) {
             const id = generateId();
             if (deferWrites) {
               const image = { id, evidenceId: ownerId || null, dataUrl, createdAt: attachment.createdAt || new Date().toISOString() };
+              if (staged.has(id)) continue;
               staged.set(id, image);
               created.add(id);
               return id;

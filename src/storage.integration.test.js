@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deleteDB, openDB } from "idb";
-import { saveCaseToDb, saveCasesAndImagesToDb } from "./storage.js";
+import { saveCaseToDb, saveCasesAndImagesToDb, readBackupSnapshotFromDb } from "./storage.js";
 
 let databaseNumber = 0;
 
@@ -276,4 +276,39 @@ test("atomic restore batch preserves a shared image referenced by another restor
   } finally {
     await fixture.dispose();
   }
+});
+
+test("restore baseline rejects a concurrent write and leaves staged attachment bytes uncommitted", async () => {
+  const fixture = await createDatabase();
+  try {
+    const baseline = caseWith("case-1");
+    await fixture.db.put("cases", { ...baseline, revision: 2, description: "concurrent edit" });
+    await assert.rejects(saveCasesAndImagesToDb(fixture.db, [{ ...baseline, revision: 8, description: "import" }], [{ id: "incoming" }], { expectedCases: [baseline] }), /Case save conflict/);
+    assert.equal((await fixture.db.get("cases", "case-1")).description, "concurrent edit");
+    assert.equal(await fixture.db.get("images", "incoming"), undefined);
+  } finally { await fixture.dispose(); }
+});
+
+test("restore of a newer backup uses the actual local baseline and advances beyond both revisions", async () => {
+  const fixture = await createDatabase();
+  try {
+    const baseline = caseWith("case-1");
+    await fixture.db.put("cases", baseline);
+    await saveCasesAndImagesToDb(fixture.db, [{ ...baseline, revision: 8, description: "import" }], [], { expectedCases: [baseline] });
+    assert.equal((await fixture.db.get("cases", "case-1")).revision, 9);
+  } finally { await fixture.dispose(); }
+});
+
+test("backup snapshot retains matching case and image bytes even after later database changes", async () => {
+  const fixture = await createDatabase();
+  try {
+    const first = caseWith("case-1", { evidence: [{ id: "ev", attachments: [attachment("original")] }] });
+    await fixture.db.put("cases", first);
+    await fixture.db.put("images", { id: "original", dataUrl: "before" });
+    const snapshot = await readBackupSnapshotFromDb(fixture.db);
+    await fixture.db.put("images", { id: "original", dataUrl: "after" });
+    await fixture.db.put("cases", { ...first, revision: 2, description: "newer" });
+    assert.equal(snapshot.cases[0].revision, 1);
+    assert.equal((await snapshot.getImageById("original")).dataUrl, "before");
+  } finally { await fixture.dispose(); }
 });

@@ -21,7 +21,7 @@ function fullBackup(overrides = {}) {
     binaryData: { expected: 2, included: 1, missing: 1, failed: 0, complete: false },
     data: {
       cases: [
-        { id: "case-existing", description: "", incidents: [{ id: "inc-1", title: "Updated incident" }, { id: "inc-2", title: "New incident" }], evidence: [{ id: "ev-1", attachments: [{ id: "att-1", storage: { imageId: "image-1" }, backupDataUrl: "data:image/png;base64,AA" }] }] },
+        { id: "case-existing", description: "", incidents: [{ id: "inc-1", title: "Updated incident" }, { id: "inc-2", title: "New incident" }], evidence: [{ id: "ev-1", attachments: [{ id: "att-1", storage: { imageId: "image-1" }, backupDataUrl: "data:image/png;base64,AA==" }] }] },
         { id: "case-new", name: "New case", documents: [{ id: "doc-1", title: "New document" }] },
       ],
       folders: [{ id: "folder-1", name: "Imported folder" }],

@@ -1,3 +1,5 @@
+import { getCaseRevision } from "../domain/caseRevision.js";
+import { inspectBackupAttachments, verifyBackupAttachmentHashes } from "./attachmentIntegrity.js";
 import { classifyReportLibrary, validateReportLibraryIntegrity } from "../report/reportLibrary.js";
 import { classifyIntelligenceLibrary, validateIntelligenceLibraryIntegrity } from "../caseIntelligence/intelligenceLibrary.js";
 
@@ -42,7 +44,7 @@ function validateCaseShape(caseItem, index, existingCaseIds) {
   return "";
 }
 
-export function preflightBackupPayload(payload, { existingCaseIds = [] } = {}) {
+export function preflightBackupPayload(payload, { existingCaseIds = [], existingCases = [] } = {}) {
   if (!isObject(payload)) return invalid("Invalid import file: expected a JSON object.");
   if (payload.exportType === "CASE_REASONING_EXPORT" || payload.importable === false) return invalid("This is a reasoning export and not an importable backup.");
 
@@ -67,7 +69,7 @@ export function preflightBackupPayload(payload, { existingCaseIds = [] } = {}) {
   if (Object.hasOwn(data, "quickCaptures") && !Array.isArray(data.quickCaptures)) return invalid("Invalid import file: data.quickCaptures must be an array when supplied.");
   if (Object.hasOwn(data, "folders") && !Array.isArray(data.folders)) return invalid("Invalid import file: data.folders must be an array when supplied.");
 
-  const existing = new Set(existingCaseIds.map(String));
+  const existing = new Set([...existingCaseIds, ...existingCases.map((item) => item?.id)].map(String));
   const caseIds = new Set();
   for (const [index, caseItem] of data.cases.entries()) {
     const error = validateCaseShape(caseItem, index, existing);
@@ -78,7 +80,24 @@ export function preflightBackupPayload(payload, { existingCaseIds = [] } = {}) {
   }
 
   const isFullBackup = Boolean(exportType) || legacyVersion === "2.1-full-backup" || payload.includesBinaryData === true;
-  return { ok: true, data, exportType: exportType || null, isFullBackup, shouldImportQuickCaptures: exportType !== "FULL_BACKUP_CASE" };
+  const shouldImportQuickCaptures = exportType !== "FULL_BACKUP_CASE";
+  const currentById = new Map(existingCases.map((item) => [item.id, item]));
+  for (const incoming of data.cases) {
+    const currentRevision = getCaseRevision(currentById.get(incoming.id));
+    const incomingRevision = getCaseRevision(incoming);
+    if (currentRevision != null && (incomingRevision == null || incomingRevision < currentRevision)) {
+      return invalid("This file contains an older or unversioned copy of an existing case. Import blocked to protect newer case data. Retain the backup for recovery; do not clear your current data.");
+    }
+  }
+  if (isFullBackup) {
+    if (payload.attachmentIntegrity && payload.attachmentIntegrity !== "sha256-v1") return invalid("Unsupported attachment integrity format.");
+    try {
+      inspectBackupAttachments(backupAttachmentSources(data, shouldImportQuickCaptures), completeBinariesOption(payload));
+    } catch (error) {
+      return invalid(`Invalid backup attachments: ${error.message}`);
+    }
+  }
+  return { ok: true, data, exportType: exportType || null, isFullBackup, shouldImportQuickCaptures };
 }
 
 export function validateStoredCaseForNormalization(caseItem) {
@@ -107,4 +126,27 @@ export async function validateBackupIntelligenceLibraryIntegrity(data) {
     if (!result.valid) return invalid(`Invalid import file: cases[${index}].intelligenceLibrary failed integrity validation: ${result.errors.join(" ")}`);
   }
   return { ok: true };
+}
+
+function backupAttachmentSources(data, includeQuickCaptures) {
+  return [...data.cases, ...(includeQuickCaptures ? data.quickCaptures || [] : [])];
+}
+
+function completeBinariesOption(payload) {
+  return {
+    requireCompleteBinaries: payload?.binaryData?.complete === true || payload?.includesBinaryData === true,
+    requireChecksums: payload?.attachmentIntegrity === "sha256-v1",
+  };
+}
+
+// Checksums are an additive extension to v2; legacy backups can be restored
+// after transport validation but do not have historical digest verification.
+export async function validateBackupBinaryIntegrity(payload, preflight) {
+  if (!preflight.isFullBackup) return { ok: true };
+  try {
+    await verifyBackupAttachmentHashes(backupAttachmentSources(preflight.data, preflight.shouldImportQuickCaptures), completeBinariesOption(payload));
+    return { ok: true };
+  } catch (error) {
+    return invalid(`Invalid backup attachments: ${error.message}`);
+  }
 }

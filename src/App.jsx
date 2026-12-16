@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import {
   createEmergencyBackupFromDb,
   getAllCases,
+  readBackupSnapshot,
   saveCase,
   saveCasesAndImages,
   deleteCase,
@@ -27,7 +28,7 @@ import {
 } from "./backup/fullBackup";
 import { createRestoreSession } from "./backup/restoreSession.js";
 import { canWriteRescueSnapshot, getFullBackupBlockReason, normalizeFullBackupMeta } from "./backup/backupHealth.js";
-import { preflightBackupPayload, validateBackupIntelligenceLibraryIntegrity, validateBackupReportLibraryIntegrity, validateStoredCaseForNormalization } from "./backup/importPreflight.js";
+import { preflightBackupPayload, validateBackupBinaryIntegrity, validateBackupIntelligenceLibraryIntegrity, validateBackupReportLibraryIntegrity, validateStoredCaseForNormalization } from "./backup/importPreflight.js";
 import { buildImportPreview, matchesImportPreviewBaseline } from "./backup/importPreview.js";
 import { downloadJson } from "./browser/downloadJson";
 import {
@@ -239,7 +240,7 @@ function getPartialBackupMessage(binaryData, label = "Full Backup") {
   const included = binaryData?.included ?? 0;
   const missing = binaryData?.missing ?? 0;
   const failed = binaryData?.failed ?? 0;
-  const failureText = failed > 0 ? ` (${failed} retrieval failure${failed === 1 ? "" : "s"})` : "";
+  const failureText = failed > 0 ? ` (${failed} retrieval or validation failure${failed === 1 ? "" : "s"})` : "";
   return `${label} download initiated, but it is partial: ${included} of ${expected} referenced attachment binaries were included; ${missing} missing${failureText}. This file cannot be treated as a complete recoverable backup.`;
 }
 
@@ -1305,7 +1306,9 @@ export default function ProveItApp() {
 
   const handleFullBackup = async () => {
     try {
-      const allCases = await getAllCases();
+      const capturesForBackup = quickCapturesRef.current;
+      const snapshot = await readBackupSnapshot({ quickCaptures: capturesForBackup });
+      const allCases = snapshot.cases;
       const blockReason = getFullBackupBlockReason(allCases, readRescueSnapshot());
       if (blockReason) {
         showAppNotice("error", blockReason);
@@ -1314,12 +1317,12 @@ export default function ProveItApp() {
       const foldersForBackup = readCaseFolders();
       const payload = await buildFullBackupAllPayload({
         cases: allCases,
-        quickCaptures,
+        quickCaptures: capturesForBackup,
         folders: foldersForBackup,
         sequenceGroupMeta: readSequenceGroupMetaStore(),
         selectedCaseId,
         activeTab,
-      }, { getImageById });
+      }, { getImageById: snapshot.getImageById });
 
       downloadJson(
         payload,
@@ -1328,9 +1331,9 @@ export default function ProveItApp() {
           .slice(0, 10)}.json`
       );
       await updateRescueSnapshot({
-        cases: allCases,
-        folders: foldersForBackup,
-        quickCaptures,
+        cases: await getAllCases(),
+        folders: readCaseFolders(),
+        quickCaptures: quickCapturesRef.current,
       });
 
       const backupTimestamp = new Date().toISOString();
@@ -1341,7 +1344,7 @@ export default function ProveItApp() {
         binaryData: payload.binaryData,
         downloadInitiated: true,
         caseCount: allCases.length,
-        quickCaptureCount: quickCaptures.length,
+        quickCaptureCount: capturesForBackup.length,
         folderCount: foldersForBackup.length,
       };
       try {
@@ -2731,11 +2734,13 @@ export default function ProveItApp() {
     if (!selectedCase) return;
 
     try {
+      const snapshot = await readBackupSnapshot({ caseId: selectedCase.id });
+      if (!snapshot.cases.length) throw new Error("The selected case is no longer saved.");
       const payload = await buildFullBackupCasePayload({
-        caseItem: selectedCase,
+        caseItem: snapshot.cases[0],
         selectedCaseId: selectedCase.id,
         activeTab,
-      }, { getImageById });
+      }, { getImageById: snapshot.getImageById });
       const safeName = selectedCase.name.toLowerCase().replace(/[^a-z0-9]/g, "-");
       const dateStr = new Date().toISOString().slice(0, 10);
       downloadJson(payload, `proveit-full-backup-case${payload.binaryData.complete ? "" : "-partial"}-${safeName}-${dateStr}.json`, { space: 2 });
@@ -2789,8 +2794,10 @@ export default function ProveItApp() {
 
   const restoreBackupPayload = async (parsed, { source = "file", expectedPreviewBaseline = null } = {}) => {
     const currentCases = await getAllCases();
-    const preflight = preflightBackupPayload(parsed, { existingCaseIds: currentCases.map((caseItem) => caseItem.id) });
+    const preflight = preflightBackupPayload(parsed, { existingCaseIds: currentCases.map((caseItem) => caseItem.id), existingCases: currentCases });
     if (!preflight.ok) throw new Error(preflight.reason);
+    const binaryIntegrity = await validateBackupBinaryIntegrity(parsed, preflight);
+    if (!binaryIntegrity.ok) throw new Error(binaryIntegrity.reason);
     const reportLibraryIntegrity = await validateBackupReportLibraryIntegrity(preflight.data);
     if (!reportLibraryIntegrity.ok) throw new Error(reportLibraryIntegrity.reason);
     const intelligenceLibraryIntegrity = await validateBackupIntelligenceLibraryIntegrity(preflight.data);
@@ -2846,9 +2853,9 @@ export default function ProveItApp() {
       const { mergedCases, normalizedCases } = await mergeImportedCasesWithIntelligence(currentCases, incomingCases, incomingSequenceGroupMeta || {});
       // The cases and remapped full-backup binaries commit together. A stale
       // revision, image collision, or write failure aborts the entire import.
-      await saveCasesAndImages(mergedCases, isFullBackup ? restoreSession.stagedImages() : [], { operation: "restoreBackupPayload", allowIntelligenceLibraryWrite: true });
+      await saveCasesAndImages(normalizedCases, isFullBackup ? restoreSession.stagedImages() : [], { operation: "restoreBackupPayload", allowIntelligenceLibraryWrite: true, expectedCases: currentCases });
       mergedCases.forEach((caseItem) => restoreSession.commit(caseItem));
-      const importSuccesses = mergedCases.map((caseItem) => caseItem.name || caseItem.id || "Untitled case");
+      const importSuccesses = normalizedCases.map((caseItem) => caseItem.name || caseItem.id || "Untitled case");
       const importFailures = [];
 
       const persistedCases = (await getAllCases()).map((caseItem) => normalizeStoredCase(caseItem, { sequenceGroupMeta: getSequenceGroupMetaForCase(caseItem.id, incomingSequenceGroupMeta || {}) }));
@@ -2937,11 +2944,16 @@ export default function ProveItApp() {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const currentCases = await getAllCases();
-      const preview = buildImportPreview(parsed, {
+      let preview = buildImportPreview(parsed, {
         cases: currentCases,
         folders: readCaseFolders(),
         quickCaptures: quickCapturesRef.current,
       });
+      if (preview.ok) {
+        const preflight = preflightBackupPayload(parsed, { existingCases: currentCases });
+        const integrity = await validateBackupBinaryIntegrity(parsed, preflight);
+        if (!integrity.ok) preview = { ...preview, ok: false, validation: integrity, warnings: [integrity.reason] };
+      }
       if (selectionToken !== importSelectionTokenRef.current) return;
       const pendingPreview = {
         fileName: file.name || "Selected backup file",
@@ -2980,7 +2992,7 @@ export default function ProveItApp() {
       const text = await pendingFile.text();
       const parsed = JSON.parse(text);
       const currentCases = await getAllCases();
-      const preflight = preflightBackupPayload(parsed, { existingCaseIds: currentCases.map((caseItem) => caseItem.id) });
+      const preflight = preflightBackupPayload(parsed, { existingCaseIds: currentCases.map((caseItem) => caseItem.id), existingCases: currentCases });
       if (!preflight.ok) throw new Error(preflight.reason);
       if (!matchesImportPreviewBaseline(preview.baseline, {
         cases: currentCases,
@@ -4280,7 +4292,7 @@ const handleRecordFiles = async (event) => {
               <div id="export-import-section-backup" hidden={exportImportExpandedSection !== "backup"} className="proveit-export-import-section-content">
                 <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600">
                   <div>Last Full App Backup: <span className="font-semibold text-neutral-800">{backupTimestampLabel}</span></div>
-                  {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <><div className="mt-1">Cases: {lastBackupMeta.caseCount ?? 0} | Quick captures: {lastBackupMeta.quickCaptureCount ?? 0} | Folders: {lastBackupMeta.folderCount ?? 0}</div><div className={`mt-1 font-semibold ${lastBackupMeta.complete === false ? "text-red-700" : "text-neutral-700"}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing{lastBackupMeta.binaryData?.failed ? ` (${lastBackupMeta.binaryData.failed} retrieval failure${lastBackupMeta.binaryData.failed === 1 ? "" : "s"})` : ""}. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</div></> : null}
+                  {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <><div className="mt-1">Cases: {lastBackupMeta.caseCount ?? 0} | Quick captures: {lastBackupMeta.quickCaptureCount ?? 0} | Folders: {lastBackupMeta.folderCount ?? 0}</div><div className={`mt-1 font-semibold ${lastBackupMeta.complete === false ? "text-red-700" : "text-neutral-700"}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing{lastBackupMeta.binaryData?.failed ? ` (${lastBackupMeta.binaryData.failed} retrieval or validation failure${lastBackupMeta.binaryData.failed === 1 ? "" : "s"})` : ""}. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "All referenced binaries included; saved file not independently verified." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</div></> : null}
                 </div>
                 <p className="mt-3 text-xs leading-5 text-neutral-500">A complete Full App Backup is importable and includes all cases, quick captures, folders, and referenced attachment binaries.</p>
                 <div className="mt-4 grid gap-2 sm:grid-cols-2"><button type="button" ref={exportImportBackupButtonRef} onClick={handleFullBackup} disabled={importBusy} className="proveit-modal-action proveit-modal-action-primary inline-flex w-full items-center justify-center gap-2"><Download className="h-4 w-4" />Full App Backup</button>{selectedCase ? <button type="button" onClick={exportSelectedCaseBackup} disabled={selectedCaseRequiresPin || importBusy} className="proveit-modal-action proveit-modal-action-secondary inline-flex w-full items-center justify-center gap-2"><Download className="h-4 w-4" />Selected Case Backup</button> : null}</div>
@@ -4635,7 +4647,7 @@ const handleRecordFiles = async (event) => {
                         Cases: {lastBackupMeta.caseCount ?? 0} | Quick captures: {lastBackupMeta.quickCaptureCount ?? 0} | Folders: {lastBackupMeta.folderCount ?? 0}
                       </div>
                       <div className={`mt-1 font-semibold ${lastBackupMeta.complete === false ? "text-red-700" : "text-neutral-700"}`}>
-                        Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}
+                        Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "All referenced binaries included; saved file not independently verified." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}
                       </div>
                     </>
                   ) : null}
@@ -4967,7 +4979,7 @@ const handleRecordFiles = async (event) => {
                     <h3 id="storage-diagnostics-backup-heading">Full App Backup</h3>
                     <p className="proveit-storage-diagnostics-backup-status">{compactBackupStatus.label}</p>
                     <p className="proveit-storage-diagnostics-note">Last recorded: {backupTimestampLabel}</p>
-                    {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <p className={`proveit-storage-diagnostics-integrity ${lastBackupMeta.complete === false ? "is-incomplete" : ""}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</p> : <p className="proveit-storage-diagnostics-integrity is-incomplete">No complete Full App Backup details are recorded.</p>}
+                    {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <p className={`proveit-storage-diagnostics-integrity ${lastBackupMeta.complete === false ? "is-incomplete" : ""}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "All referenced binaries included; saved file not independently verified." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</p> : <p className="proveit-storage-diagnostics-integrity is-incomplete">No complete Full App Backup details are recorded.</p>}
                   </section>
                 </div>
 
