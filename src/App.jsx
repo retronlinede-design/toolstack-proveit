@@ -1,17 +1,7 @@
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
-import {
-  createEmergencyBackupFromDb,
-  getAllCases,
-  readBackupSnapshot,
-  saveCase,
-  saveCasesAndImages,
-  deleteCase,
-  saveImage,
-  addImage,
-  getImageById,
-  collectEmbeddedCaseImageIds,
-  deleteImages,
-} from "./storage";
+import { workspaceRepository } from "./workspaceRepository.js";
+import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
+import StorageRecoveryPanel from "./components/StorageRecoveryPanel.jsx";
 import AttachmentPreview from "./components/AttachmentPreview";
 import RecordModal from "./components/RecordModal";
 import DialogShell from "./components/shared/DialogShell";
@@ -65,7 +55,7 @@ import {
 import { getFileSizeWarning } from "./lib/fileSecurity.js";
 import { removeRecordAttachmentFromForm } from "./domain/recordFormDomain";
 import { Activity, ChevronLeft, ChevronRight, Download, FileJson, Folder, FolderOpen, House, Lock, Menu, MoreHorizontal, Plus, Settings, Trash2, Upload, X } from "lucide-react";
-import { buildShareableStorageDiagnostics, getStorageDiagnostics } from "./storageDiagnostics";
+import { buildShareableStorageDiagnostics } from "./storageDiagnostics";
 import { readRescueSnapshot, writeRescueSnapshot } from "./rescueSnapshot";
 import {
   createAppLockConfig,
@@ -93,6 +83,21 @@ const CREATE_NEW_SEQUENCE_GROUP_OPTION = "__create_new_sequence_group__";
 const LAST_FULL_BACKUP_ALL_AT_KEY = "toolstack.proveit.v1.lastFullBackupAt";
 const LAST_BACKUP_META_KEY = "toolstack.proveit.v1.lastBackupMeta";
 const CASE_FOLDERS_STORAGE_KEY = "toolstack.proveit.v1.folders";
+const {
+  createEmergencyBackupFromDb,
+  getAllCases,
+  readBackupSnapshot,
+  saveCase,
+  saveCasesAndImages,
+  deleteCase,
+  saveImage,
+  addImage,
+  getImageById,
+  deleteImages,
+  getStorageDiagnostics,
+  readAttachmentInventory,
+} = workspaceRepository;
+
 const QUICK_CAPTURES_STORAGE_KEY = "toolstack.proveit.v1.captures";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "toolstack.proveit.v1.sidebarCollapsed";
 const APP_LOCK_SESSION_UNLOCK_KEY = "toolstack.proveit.v1.appLock.sessionUnlocked";
@@ -892,6 +897,8 @@ export default function ProveItApp() {
   const [storageDiagnostics, setStorageDiagnostics] = useState(null);
   const [storageDiagnosticsError, setStorageDiagnosticsError] = useState("");
   const [storageDiagnosticsLoading, setStorageDiagnosticsLoading] = useState(false);
+  const [attachmentInventory, setAttachmentInventory] = useState(null);
+  const [attachmentInventoryError, setAttachmentInventoryError] = useState("");
   const [emptyDbWarning, setEmptyDbWarning] = useState("");
   const [exportImportOpen, setExportImportOpen] = useState(false);
   const [exportImportExpandedSection, setExportImportExpandedSection] = useState("backup");
@@ -1199,8 +1206,19 @@ export default function ProveItApp() {
     refreshBackupMeta();
     setStorageDiagnosticsLoading(true);
     setStorageDiagnosticsError("");
+    setAttachmentInventory(null);
+    setAttachmentInventoryError("");
     try {
-      setStorageDiagnostics(await getStorageDiagnostics({ includeBrowserInfo: true }));
+      const [diagnostics, inventory] = await Promise.all([
+        getStorageDiagnostics({ includeBrowserInfo: true }),
+        readAttachmentInventory().then(value => ({ value }), () => ({ error: "Could not scan saved attachment references. Refresh to try again." })),
+      ]);
+      setAttachmentInventory(inventory.value || null);
+      setAttachmentInventoryError(inventory.error || "");
+      setStorageDiagnostics({
+        ...diagnostics,
+        ...(inventory.value ? { attachmentInventory: inventory.value.summary } : {}),
+      });
     } catch (error) {
       console.error("Storage diagnostics failed", error);
       setStorageDiagnostics(null);
@@ -4987,6 +5005,7 @@ const handleRecordFiles = async (event) => {
                 {storageDiagnostics.localStorage?.rescueSnapshotExists ? <button type="button" onClick={downloadRescueSnapshot} className="proveit-storage-diagnostics-refresh">Download Rescue Snapshot</button> : null}
                   {storageDiagnostics.browserStorage?.canRequestPersistence && storageDiagnostics.browserStorage.persistent !== true ? <button type="button" onClick={requestStoragePersistence} className="proveit-storage-diagnostics-refresh">Request Persistent Storage</button> : null}
                 </div>
+                <StorageRecoveryPanel inventory={attachmentInventory} inventoryError={attachmentInventoryError} unlockedCaseIds={unlockedCaseIds} currentCaseAccess={cases.map(item => ({ id: item.id, locked: isCasePinLocked(item) }))} />
                 <details className="proveit-storage-diagnostics-technical">
                   <summary>Technical storage snapshot</summary>
                   <pre>{JSON.stringify(storageDiagnostics, null, 2)}</pre>

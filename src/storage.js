@@ -4,7 +4,8 @@
 // - evidence store is legacy/transitional and is not the canonical source
 // - all live case updates must end in saveCase(updatedCase)
 
-import { attachmentsIn } from "./backup/attachmentIntegrity.js";
+import { buildAttachmentInventory, collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
+export { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
 import { STORE_NAMES } from "./dbConstants.js";
 import { getCaseRevision, INITIAL_CASE_REVISION } from "./domain/caseRevision.js";
 import { classifyReportLibrary, reportLibraryValuesEqual, validateReportLibraryIntegrity } from "./report/reportLibrary.js";
@@ -337,6 +338,40 @@ export async function readBackupSnapshot(options = {}) {
   return readBackupSnapshotFromDb(await getDb(), options);
 }
 
+// Read only case metadata and image keys within the same IndexedDB snapshot.
+// No original files are loaded or modified by this presence diagnostic.
+export async function readAttachmentInventoryFromDb(db, options = {}) {
+  const tx = db.transaction([STORE_NAMES.cases, STORE_NAMES.images], "readonly");
+  try {
+    const [cases, imageIds] = await Promise.all([
+      tx.objectStore(STORE_NAMES.cases).getAll(),
+      tx.objectStore(STORE_NAMES.images).getAllKeys(),
+    ]);
+    await tx.done;
+    return buildAttachmentInventory({ ...options, cases, imageIds });
+  } catch (error) {
+    try { tx.abort(); } catch { /* already aborted or completed */ }
+    try { await tx.done; } catch { /* preserve original error */ }
+    throw error;
+  }
+}
+
+export async function readAttachmentInventory() {
+  let quickCaptures = [];
+  let quickCapturesAvailable = true;
+  try {
+    const raw = globalThis.localStorage?.getItem(QUICK_CAPTURES_STORAGE_KEY);
+    if (raw != null) {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) throw new Error("Invalid quick capture data");
+      quickCaptures = parsed;
+    }
+  } catch {
+    quickCapturesAvailable = false;
+  }
+  return readAttachmentInventoryFromDb(await getDb(), { quickCaptures, quickCapturesAvailable });
+}
+
 export async function saveCaseToDb(db, caseItem, options = {}) {
   await validateCaseReportLibraryForWrite(caseItem);
   await validateCaseIntelligenceLibraryForWrite(caseItem, { allowUnsupported: true });
@@ -467,15 +502,6 @@ export async function saveCasesAndImagesToDb(db, caseItems = [], imageItems = []
 
 export async function saveCasesAndImages(caseItems = [], imageItems = [], options = {}) {
   return saveCasesAndImagesToDb(await getDb(), caseItems, imageItems, options);
-}
-
-export function collectEmbeddedCaseImageIds(caseItem) {
-  const imageIds = new Set();
-  for (const attachment of attachmentsIn(caseItem)) {
-    const imageId = attachment?.storage?.imageId || attachment?.imageId;
-    if (imageId) imageIds.add(imageId);
-  }
-  return imageIds;
 }
 
 async function deleteCaseWithStores(caseStore, evidenceStore, imageStore, caseId) {

@@ -77,8 +77,15 @@ export async function getStorageDiagnostics({ includeBrowserInfo = false } = {})
 // Never include attachment names, case titles, IDs, records, PIN data or
 // rescue payloads in the shareable diagnostics report.
 export function buildShareableStorageDiagnostics(diagnostics, backupMeta) {
+  // Explicit top-level allowlist avoids accidentally sharing the private
+  // attachment inventory or other internal recovery objects.
+  const allowed = ["dbName", "dbVersion", "observedAt", "origin", "databaseLifecycle", "browserStorage", "objectStoreNames", "recordCounts", "localStorage", "error"];
+  const safe = Object.fromEntries(allowed.filter(key => Object.hasOwn(diagnostics || {}, key)).map(key => [key, diagnostics[key]]));
+  const inventory = diagnostics?.attachmentInventory;
+  const inventoryFields = ["caseCount", "quickCaptureCount", "quickCapturesAvailable", "expectedReferences", "availableReferences", "missingReferences", "missingUniqueBinaries", "missingStorageIds", "uniqueReferencedBinaries", "storedBinaryKeys"];
   return {
-    ...diagnostics,
+    ...safe,
+    ...(inventory ? { attachmentInventory: Object.fromEntries(inventoryFields.filter(key => Number.isSafeInteger(inventory[key]) || typeof inventory[key] === "boolean" || inventory[key] === null).map(key => [key, inventory[key]])) } : {}),
     lastBackup: backupMeta ? {
       timestamp: backupMeta.timestamp ?? null,
       caseCount: backupMeta.caseCount ?? null,

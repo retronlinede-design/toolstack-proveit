@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deleteDB, openDB } from "idb";
-import { saveCaseToDb, saveCasesAndImagesToDb, readBackupSnapshotFromDb } from "./storage.js";
+import { saveCaseToDb, saveCasesAndImagesToDb, readBackupSnapshotFromDb, readAttachmentInventoryFromDb } from "./storage.js";
 
 let databaseNumber = 0;
 
@@ -310,5 +310,39 @@ test("backup snapshot retains matching case and image bytes even after later dat
     await fixture.db.put("cases", { ...first, revision: 2, description: "newer" });
     assert.equal(snapshot.cases[0].revision, 1);
     assert.equal((await snapshot.getImageById("original")).dataUrl, "before");
+  } finally { await fixture.dispose(); }
+});
+
+test("attachment inventory reads case metadata and image keys without reading original bytes or writing", async () => {
+  const fixture = await createDatabase();
+  try {
+    const original = caseWith("case-1", { evidence: [{ id: "ev", attachments: [attachment("present"), attachment("missing")] }] });
+    await fixture.db.put("cases", original);
+    await fixture.db.put("images", { id: "present", dataUrl: "original" });
+    const monitored = {
+      transaction(names, mode) {
+        assert.equal(mode, "readonly");
+        const tx = fixture.db.transaction(names, mode);
+        return {
+          objectStore(name) {
+            const store = tx.objectStore(name);
+            if (name !== "images") return store;
+            return new Proxy(store, { get(target, prop, receiver) {
+              if (prop === "getAll" || prop === "get") throw new Error("Must not load original bytes");
+              const value = Reflect.get(target, prop, receiver);
+              return typeof value === "function" ? value.bind(target) : value;
+            } });
+          },
+          abort: () => tx.abort(),
+          get done() { return tx.done; },
+        };
+      },
+    };
+    const inventory = await readAttachmentInventoryFromDb(monitored);
+    assert.equal(inventory.summary.expectedReferences, 2);
+    assert.equal(inventory.summary.missingReferences, 1);
+    assert.equal(inventory.missingReferences[0].imageId, "missing");
+    assert.deepEqual(await fixture.db.get("cases", "case-1"), original);
+    assert.equal((await fixture.db.get("images", "present")).dataUrl, "original");
   } finally { await fixture.dispose(); }
 });

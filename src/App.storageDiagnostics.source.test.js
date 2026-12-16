@@ -29,3 +29,18 @@ test("Storage Diagnostics status feedback uses accessible live semantics", () =>
   assert.match(app, /proveit-storage-diagnostics-error mt-4" role="alert"/);
   assert.match(app, /aria-label="Refresh Storage Diagnostics"/);
 });
+
+const recoveryPanel = readFileSync(new URL("./components/StorageRecoveryPanel.jsx", import.meta.url), "utf8");
+
+test("diagnostics includes separate explicit detailed copy and read-only verification actions", () => {
+  assert.match(app, /<StorageRecoveryPanel inventory=\{attachmentInventory\}/);
+  assert.match(recoveryPanel, /Copy Missing Attachment Report/);
+  assert.match(recoveryPanel, /Verify Saved Backup/);
+  assert.match(recoveryPanel, /No files restored/);
+  assert.doesNotMatch(recoveryPanel, /restoreFullBackup|saveCaseToDb|saveCasesAndImages|localStorage\.setItem/);
+});
+
+test("app storage operations are bound through workspace repository", () => {
+  assert.match(app, /\} = workspaceRepository;/);
+  assert.doesNotMatch(app, /from "\.\/storage(?:\.js)?"/);
+});
