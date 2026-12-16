@@ -26,6 +26,7 @@ import {
   restoreFullBackupQuickCapture,
 } from "./backup/fullBackup";
 import { createRestoreSession } from "./backup/restoreSession.js";
+import { canWriteRescueSnapshot, getFullBackupBlockReason, normalizeFullBackupMeta } from "./backup/backupHealth.js";
 import { preflightBackupPayload, validateBackupIntelligenceLibraryIntegrity, validateBackupReportLibraryIntegrity, validateStoredCaseForNormalization } from "./backup/importPreflight.js";
 import { buildImportPreview, matchesImportPreviewBaseline } from "./backup/importPreview.js";
 import { downloadJson } from "./browser/downloadJson";
@@ -63,7 +64,7 @@ import {
 import { getFileSizeWarning } from "./lib/fileSecurity.js";
 import { removeRecordAttachmentFromForm } from "./domain/recordFormDomain";
 import { Activity, ChevronLeft, ChevronRight, Download, FileJson, Folder, FolderOpen, House, Lock, Menu, MoreHorizontal, Plus, Settings, Trash2, Upload, X } from "lucide-react";
-import { getStorageDiagnostics } from "./storageDiagnostics";
+import { buildShareableStorageDiagnostics, getStorageDiagnostics } from "./storageDiagnostics";
 import { readRescueSnapshot, writeRescueSnapshot } from "./rescueSnapshot";
 import {
   createAppLockConfig,
@@ -113,7 +114,7 @@ function readLastBackupMeta() {
   try {
     const saved = localStorage.getItem(LAST_BACKUP_META_KEY);
     const parsed = saved ? JSON.parse(saved) : null;
-    return parsed && typeof parsed === "object" ? parsed : null;
+    return normalizeFullBackupMeta(parsed);
   } catch {
     return null;
   }
@@ -159,7 +160,7 @@ function getBackupStatus(meta) {
 
   if (meta.complete === false) {
     return {
-      label: "Partial backup downloaded",
+      label: meta.empty ? "Empty backup — no case data" : "Partial backup downloaded",
       className: "border-red-200 bg-red-50 text-red-700",
     };
   }
@@ -209,7 +210,7 @@ function getCompactBackupStatus(meta) {
 
   if (meta.complete === false) {
     return {
-      label: "Backup: Partial",
+      label: meta.empty ? "Backup: Empty" : "Backup: Partial",
       className: "border-red-200 bg-red-50 text-red-700",
     };
   }
@@ -1192,21 +1193,45 @@ export default function ProveItApp() {
   };
 
   const handleStorageDiagnostics = async () => {
-    const nextOpen = !storageDiagnosticsOpen;
-    setStorageDiagnosticsOpen(nextOpen);
-    if (!nextOpen) return;
-
+    setStorageDiagnosticsOpen(true);
     refreshRescueSnapshot();
+    refreshBackupMeta();
     setStorageDiagnosticsLoading(true);
     setStorageDiagnosticsError("");
     try {
-      setStorageDiagnostics(await getStorageDiagnostics());
+      setStorageDiagnostics(await getStorageDiagnostics({ includeBrowserInfo: true }));
     } catch (error) {
       console.error("Storage diagnostics failed", error);
       setStorageDiagnostics(null);
       setStorageDiagnosticsError(error.message || "Could not read storage diagnostics.");
     } finally {
       setStorageDiagnosticsLoading(false);
+    }
+  };
+
+  const copyStorageDiagnostics = async () => {
+    try {
+      const diagnostics = buildShareableStorageDiagnostics(
+        storageDiagnostics || { error: storageDiagnosticsError || "Diagnostics unavailable" },
+        readLastBackupMeta()
+      );
+      await navigator.clipboard.writeText(JSON.stringify(diagnostics, null, 2));
+      showAppNotice("success", "Storage Diagnostics copied.");
+    } catch (error) {
+      showAppNotice("error", error.message || "Could not copy Storage Diagnostics.");
+    }
+  };
+
+  const requestStoragePersistence = async () => {
+    try {
+      if (typeof navigator.storage?.persist !== "function") throw new Error("This browser does not support persistent-storage requests.");
+      const granted = await navigator.storage.persist();
+      showAppNotice(granted ? "success" : "warning", granted
+        ? "Browser granted persistent storage. External backups are still required."
+        : "Browser did not grant persistent storage. Continue keeping external backups.");
+      await handleStorageDiagnostics();
+    } catch (error) {
+      showAppNotice("error", error.message || "Could not request persistent storage.");
     }
   };
 
@@ -1281,6 +1306,11 @@ export default function ProveItApp() {
   const handleFullBackup = async () => {
     try {
       const allCases = await getAllCases();
+      const blockReason = getFullBackupBlockReason(allCases, readRescueSnapshot());
+      if (blockReason) {
+        showAppNotice("error", blockReason);
+        return false;
+      }
       const foldersForBackup = readCaseFolders();
       const payload = await buildFullBackupAllPayload({
         cases: allCases,
@@ -2098,6 +2128,7 @@ export default function ProveItApp() {
     if (sourceCases.length === 0) return null;
 
     const diagnostics = await getStorageDiagnostics();
+    if (!canWriteRescueSnapshot(sourceCases, diagnostics.recordCounts?.cases, readRescueSnapshot(), diagnostics.recordCounts?.images)) return null;
     const snapshot = writeRescueSnapshot({
       cases: sourceCases,
       folders: Array.isArray(snapshotFolders) ? snapshotFolders : readCaseFolders(),
@@ -3006,6 +3037,16 @@ export default function ProveItApp() {
       setImportBusy(false);
       importConfirmationRef.current = false;
     }
+  };
+
+  const downloadRescueSnapshot = () => {
+    const rescue = readRescueSnapshot();
+    if (!rescue.available || rescue.corrupt || !rescue.snapshot) {
+      showAppNotice("error", "No readable Rescue Snapshot is available.");
+      return;
+    }
+    downloadJson(rescue.snapshot, `proveit-rescue-structure-only-${new Date().toISOString().slice(0, 10)}.json`);
+    showAppNotice("success", "Rescue Snapshot download initiated. Case structure only; attachment binaries are not included.");
   };
 
   const restoreRescueSnapshot = async () => {
@@ -4239,7 +4280,7 @@ const handleRecordFiles = async (event) => {
               <div id="export-import-section-backup" hidden={exportImportExpandedSection !== "backup"} className="proveit-export-import-section-content">
                 <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600">
                   <div>Last Full App Backup: <span className="font-semibold text-neutral-800">{backupTimestampLabel}</span></div>
-                  {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <><div className="mt-1">Cases: {lastBackupMeta.caseCount ?? 0} | Quick captures: {lastBackupMeta.quickCaptureCount ?? 0} | Folders: {lastBackupMeta.folderCount ?? 0}</div><div className={`mt-1 font-semibold ${lastBackupMeta.complete === false ? "text-red-700" : "text-neutral-700"}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing{lastBackupMeta.binaryData?.failed ? ` (${lastBackupMeta.binaryData.failed} retrieval failure${lastBackupMeta.binaryData.failed === 1 ? "" : "s"})` : ""}. {lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</div></> : null}
+                  {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <><div className="mt-1">Cases: {lastBackupMeta.caseCount ?? 0} | Quick captures: {lastBackupMeta.quickCaptureCount ?? 0} | Folders: {lastBackupMeta.folderCount ?? 0}</div><div className={`mt-1 font-semibold ${lastBackupMeta.complete === false ? "text-red-700" : "text-neutral-700"}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing{lastBackupMeta.binaryData?.failed ? ` (${lastBackupMeta.binaryData.failed} retrieval failure${lastBackupMeta.binaryData.failed === 1 ? "" : "s"})` : ""}. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</div></> : null}
                 </div>
                 <p className="mt-3 text-xs leading-5 text-neutral-500">A complete Full App Backup is importable and includes all cases, quick captures, folders, and referenced attachment binaries.</p>
                 <div className="mt-4 grid gap-2 sm:grid-cols-2"><button type="button" ref={exportImportBackupButtonRef} onClick={handleFullBackup} disabled={importBusy} className="proveit-modal-action proveit-modal-action-primary inline-flex w-full items-center justify-center gap-2"><Download className="h-4 w-4" />Full App Backup</button>{selectedCase ? <button type="button" onClick={exportSelectedCaseBackup} disabled={selectedCaseRequiresPin || importBusy} className="proveit-modal-action proveit-modal-action-secondary inline-flex w-full items-center justify-center gap-2"><Download className="h-4 w-4" />Selected Case Backup</button> : null}</div>
@@ -4576,7 +4617,7 @@ const handleRecordFiles = async (event) => {
                   </span>
                   <span className="proveit-settings-section-trailing">
                     <span className={`proveit-settings-status ${lastBackupMeta?.complete === false ? "border-red-200 bg-red-50 text-red-700" : "border-neutral-200 bg-neutral-50 text-neutral-600"}`}>
-                      {lastBackupMeta?.complete === true ? "Backup complete" : lastBackupMeta?.complete === false ? "Backup partial" : "Backup status unknown"}
+                      {lastBackupMeta?.empty ? "Backup empty" : lastBackupMeta?.complete === true ? "Backup complete" : lastBackupMeta?.complete === false ? "Backup partial" : "Backup status unknown"}
                     </span>
                     <ChevronRight className={`h-4 w-4 transition-transform motion-reduce:transition-none ${settingsExpandedSection === "data" ? "rotate-90" : ""}`} aria-hidden="true" />
                   </span>
@@ -4594,7 +4635,7 @@ const handleRecordFiles = async (event) => {
                         Cases: {lastBackupMeta.caseCount ?? 0} | Quick captures: {lastBackupMeta.quickCaptureCount ?? 0} | Folders: {lastBackupMeta.folderCount ?? 0}
                       </div>
                       <div className={`mt-1 font-semibold ${lastBackupMeta.complete === false ? "text-red-700" : "text-neutral-700"}`}>
-                        Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}
+                        Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}
                       </div>
                     </>
                   ) : null}
@@ -4837,6 +4878,7 @@ const handleRecordFiles = async (event) => {
             ) : null}
             {showRescueSnapshotRecovery ? (
               <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={downloadRescueSnapshot} className="rounded-md border border-red-700 bg-white px-3 py-2 text-xs font-bold text-red-800 hover:bg-red-100">Download Rescue Snapshot</button>
                 <button
                   type="button"
                   onClick={restoreRescueSnapshot}
@@ -4876,6 +4918,7 @@ const handleRecordFiles = async (event) => {
                 </div>
                 <p className="mt-1 text-xs leading-5">Read-only browser storage snapshot. This does not modify case data or browser storage.</p>
               </div>
+              <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={handleStorageDiagnostics}
@@ -4884,6 +4927,8 @@ const handleRecordFiles = async (event) => {
               >
                 Refresh
               </button>
+                <button type="button" onClick={copyStorageDiagnostics} disabled={storageDiagnosticsLoading} className="proveit-storage-diagnostics-refresh">Copy Diagnostics</button>
+              </div>
             </div>
             {storageDiagnosticsLoading ? (
               <div className="proveit-storage-diagnostics-status mt-4" role="status">Reading storage...</div>
@@ -4902,6 +4947,10 @@ const handleRecordFiles = async (event) => {
                       <div><dt>Attachment binaries</dt><dd>{storageDiagnostics.recordCounts?.images ?? "Unavailable"}</dd></div>
                     </dl>
                     <p className="proveit-storage-diagnostics-note">Database: {storageDiagnostics.dbName || "Unavailable"} · Version {storageDiagnostics.dbVersion ?? "Unavailable"}</p>
+                    <p className="proveit-storage-diagnostics-note">Origin: {storageDiagnostics.origin || "Unavailable"}</p>
+                    <p className="proveit-storage-diagnostics-note">Browser persistence: {storageDiagnostics.browserStorage?.persistent === true ? "Granted" : storageDiagnostics.browserStorage?.persistent === false ? "Not granted" : "Unknown"}</p>
+                    {storageDiagnostics.databaseLifecycle?.upgrade?.oldVersion === 0 && storageDiagnostics.databaseLifecycle.upgrade.rescueSnapshotPresent ? <p className="proveit-storage-diagnostics-integrity is-incomplete">A new database was created while a Rescue Snapshot already existed.</p> : null}
+
                   </section>
 
                   <section className="proveit-storage-diagnostics-card" aria-labelledby="storage-diagnostics-local-heading">
@@ -4918,10 +4967,14 @@ const handleRecordFiles = async (event) => {
                     <h3 id="storage-diagnostics-backup-heading">Full App Backup</h3>
                     <p className="proveit-storage-diagnostics-backup-status">{compactBackupStatus.label}</p>
                     <p className="proveit-storage-diagnostics-note">Last recorded: {backupTimestampLabel}</p>
-                    {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <p className={`proveit-storage-diagnostics-integrity ${lastBackupMeta.complete === false ? "is-incomplete" : ""}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</p> : <p className="proveit-storage-diagnostics-integrity is-incomplete">No complete Full App Backup details are recorded.</p>}
+                    {lastBackupMeta?.exportType === "FULL_BACKUP_ALL" ? <p className={`proveit-storage-diagnostics-integrity ${lastBackupMeta.complete === false ? "is-incomplete" : ""}`}>Attachment binaries: {lastBackupMeta.binaryData?.included ?? 0} included / {lastBackupMeta.binaryData?.expected ?? 0} expected; {lastBackupMeta.binaryData?.missing ?? 0} missing. {lastBackupMeta.empty ? "Empty — no case data was backed up." : lastBackupMeta.complete === true ? "Complete." : lastBackupMeta.complete === false ? "Partial — not a complete recoverable backup." : "Completeness was not verified."}</p> : <p className="proveit-storage-diagnostics-integrity is-incomplete">No complete Full App Backup details are recorded.</p>}
                   </section>
                 </div>
 
+                <div className="flex flex-wrap gap-2">
+                {storageDiagnostics.localStorage?.rescueSnapshotExists ? <button type="button" onClick={downloadRescueSnapshot} className="proveit-storage-diagnostics-refresh">Download Rescue Snapshot</button> : null}
+                  {storageDiagnostics.browserStorage?.canRequestPersistence && storageDiagnostics.browserStorage.persistent !== true ? <button type="button" onClick={requestStoragePersistence} className="proveit-storage-diagnostics-refresh">Request Persistent Storage</button> : null}
+                </div>
                 <details className="proveit-storage-diagnostics-technical">
                   <summary>Technical storage snapshot</summary>
                   <pre>{JSON.stringify(storageDiagnostics, null, 2)}</pre>

@@ -86,3 +86,24 @@ test("readRescueSnapshotSummary handles missing and corrupt rescue data", () => 
     });
   });
 });
+
+test("browser storage status distinguishes denied, granted and unavailable", async () => {
+  const { getBrowserStorageInfo } = await import("./storageDiagnostics.js");
+  assert.deepEqual(await getBrowserStorageInfo({ persisted: async () => false, estimate: async () => ({ usage: 100, quota: 1000 }), persist: async () => true }), {
+    persistent: false, usageBytes: 100, quotaBytes: 1000, canRequestPersistence: true,
+  });
+  assert.equal((await getBrowserStorageInfo({ persisted: async () => true })).persistent, true);
+  assert.equal((await getBrowserStorageInfo({ persisted: async () => { throw Error("unavailable"); } })).persistent, null);
+});
+
+test("copied diagnostic backup metadata excludes names and missing-reference lists", async () => {
+  const { buildShareableStorageDiagnostics } = await import("./storageDiagnostics.js");
+  const report = buildShareableStorageDiagnostics({ recordCounts: { cases: 0 } }, {
+    caseCount: 0, complete: false, empty: true,
+    binaryData: { missing: 1, missingReferences: [{ name: "private.pdf", imageId: "private-id" }] },
+  });
+  assert.equal(report.lastBackup.caseCount, 0);
+  assert.equal(report.lastBackup.empty, true);
+  assert.equal(report.lastBackup.binaryData.missing, 1);
+  assert.doesNotMatch(JSON.stringify(report), /private/);
+});
