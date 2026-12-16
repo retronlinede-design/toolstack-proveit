@@ -137,3 +137,47 @@ test("pilot entry point keeps renderer sandboxed and preload exposes only the fi
   assert.match(preload, /if \(process\.isMainFrame\)/);
   assert.doesNotMatch(preload, /ipcRenderer\.send\(|ipcRenderer\.on\(/);
 });
+
+test("failed checkpoint destination reports safe stage/code, retains prior checkpoint and active data", { skip: !supported }, async t => {
+  const { paths, controller } = await fixture(t);
+  const { renameSync } = await import("node:fs");
+  await controller.execute("saveSample");
+  await controller.execute("checkpoint");
+  const relocated = paths.checkpointDirectory + "-relocated";
+  renameSync(paths.checkpointDirectory, relocated);
+  let failure;
+  try {
+    await controller.execute("checkpoint");
+    assert.fail("Missing destination must fail closed");
+  } catch (error) {
+    failure = error;
+  } finally { renameSync(relocated, paths.checkpointDirectory); }
+  const { formatPilotError } = await import("./security.mjs");
+  const message = formatPilotError("checkpoint", failure);
+  assert.match(message, /checkpoint \/ destination; ENOENT/);
+  assert.ok(!message.includes(paths.root));
+  assert.equal((await controller.execute("status")).checkpointRevision, 1);
+  assert.equal((await controller.execute("restoreCheck")).restored, true);
+});
+
+test("checkpoint diagnostics identify failing stage without disclosing paths or arbitrary text", async () => {
+  const { formatPilotError } = await import("./security.mjs");
+  const error = new Error("Private path C:/Users/example");
+  error.name = "SyntheticCheckpointError";
+  error.stage = "flush";
+  error.cause = Object.assign(new Error("C:/Users/example"), { code: "EBADF" });
+  assert.match(formatPilotError("checkpoint", error), /checkpoint \/ flush; EBADF/);
+  assert.doesNotMatch(formatPilotError("checkpoint", error), /Users|example/);
+  error.stage = "C:/Users/example";
+  error.cause.code = "C:/Users/example";
+  assert.match(formatPilotError("checkpoint", error), /checkpoint; UNKNOWN/);
+  assert.doesNotMatch(formatPilotError("checkpoint", error), /Users|example/);
+});
+
+test("checkpoint flush uses writable nontruncating file handle on Windows and other platforms", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../syntheticVault.mjs", import.meta.url), "utf8");
+  assert.match(source, /openSync\(temporary, "r\+"\)/);
+  assert.match(source, /fsyncSync\(fd\)/);
+  assert.match(source, /linkSync\(temporary, dest\)/);
+});

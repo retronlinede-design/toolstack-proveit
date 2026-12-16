@@ -508,22 +508,38 @@ export function openSyntheticVault(path, { mode } = {}) {
     // Use SQLite's snapshot API rather than copying the active WAL database.
     // The destination is allocated in the same directory as the final filename.
     if (backupInProgress) throw new Error("A checkpoint is already in progress.");
-    const dest = assertSyntheticPath(join(directory, `checkpoint-${randomUUID()}.sqlite`), mode);
-    const temporary = dest + ".pending";
+    let temporary;
+    let stage = "destination";
     backupInProgress = true;
     try {
+      const dest = assertSyntheticPath(join(directory, `checkpoint-${randomUUID()}.sqlite`), mode);
+      temporary = dest + ".pending";
+      stage = "sqlite-backup";
       await sqliteBackup(db, temporary);
+      stage = "verification";
       const verification = verifySyntheticVault(temporary, { mode });
-      const fd = openSync(temporary, "r");
+      stage = "flush";
+      // Windows FlushFileBuffers requires a write-capable file handle. "r+"
+      // opens the EXISTING verified file without truncating or rewriting it.
+      const fd = openSync(temporary, "r+");
       try { fsyncSync(fd); } finally { closeSync(fd); }
+      stage = "publish";
       // Exclusive publish; do not overwrite any previous checkpoint.
       linkSync(temporary, dest);
-      unlinkSync(temporary);
       return { path: dest, verification };
+    } catch (cause) {
+      // Preserve the actual error for engineering diagnostics; the pilot UI
+      // exposes only a fixed stage and validated error code, not local paths.
+      const error = new Error("Synthetic checkpoint failed.", { cause });
+      error.name = "SyntheticCheckpointError";
+      error.stage = stage;
+      throw error;
     } finally {
       backupInProgress = false;
-      for (const name of [temporary, temporary + "-wal", temporary + "-shm"]) {
-        try { unlinkSync(name); } catch { /* missing/locked temp file; never delete prior checkpoints */ }
+      if (temporary) {
+        for (const name of [temporary, temporary + "-wal", temporary + "-shm"]) {
+          try { unlinkSync(name); } catch { /* missing/locked temp file; never delete prior checkpoints */ }
+        }
       }
     }
   }

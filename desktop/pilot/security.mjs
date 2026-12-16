@@ -20,6 +20,20 @@ export function trustedPilotSender(event, contents) {
   } catch { return false; }
 }
 
+const CHECKPOINT_STAGES = Object.freeze(["destination", "sqlite-backup", "verification", "flush", "publish"]);
+const SAFE_ACTIONS = Object.freeze(["status", "saveSample", "reopen", "checkpoint", "restoreCheck"]);
+function safeErrorCode(code) {
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,39}$/.test(code) ? code : "UNKNOWN";
+}
+export function formatPilotError(action, error) {
+  const operation = SAFE_ACTIONS.includes(action) ? action : "operation";
+  const checkpointFailure = operation === "checkpoint" && error?.name === "SyntheticCheckpointError" && CHECKPOINT_STAGES.includes(error?.stage);
+  const stage = checkpointFailure ? " / " + error.stage : "";
+  const code = safeErrorCode(checkpointFailure ? error.cause?.code : error?.code);
+  // No raw exception messages, stack traces, directory names or record contents.
+  return `Synthetic test failed (${operation}${stage}; ${code}). The pilot did not replace your live data.`;
+}
+
 export function installPilotHandlers(ipcMain, contents, controller, actions) {
   const channels = [];
   for (const action of actions) {
@@ -27,7 +41,7 @@ export function installPilotHandlers(ipcMain, contents, controller, actions) {
     ipcMain.handle(channel, async (event, ...args) => {
       if (!trustedPilotSender(event, contents) || args.length !== 0) throw new Error("Rejected pilot request.");
       try { return await controller.execute(action); }
-      catch { return { error: "Synthetic test operation failed. The pilot did not replace your live data." }; }
+      catch (error) { return { error: formatPilotError(action, error) }; }
     });
     channels.push(channel);
   }
