@@ -59,6 +59,13 @@ export async function buildFullBackupAttachment(att, { getImageById, binaryDataS
   delete cloned.backupDataUrl;
   delete cloned.backupSha256;
   const imageId = att.storage?.imageId || att.imageId;
+  if (!imageId && att.storage?.type === "indexeddb") {
+    if (binaryDataStats) {
+      binaryDataStats.expected += 1;
+      recordMissingBinary(binaryDataStats, att, "", "missing-storage-id");
+    }
+    return cloned;
+  }
   if (imageId) {
     if (binaryDataStats) binaryDataStats.expected += 1;
     try {

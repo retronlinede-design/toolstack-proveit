@@ -144,8 +144,8 @@ function completeBinariesOption(payload) {
 export async function validateBackupBinaryIntegrity(payload, preflight) {
   if (!preflight.isFullBackup) return { ok: true };
   try {
-    await verifyBackupAttachmentHashes(backupAttachmentSources(preflight.data, preflight.shouldImportQuickCaptures), completeBinariesOption(payload));
-    return { ok: true };
+    const summary = await verifyBackupAttachmentHashes(backupAttachmentSources(preflight.data, preflight.shouldImportQuickCaptures), completeBinariesOption(payload));
+    return { ok: true, summary };
   } catch (error) {
     return invalid(`Invalid backup attachments: ${error.message}`);
   }

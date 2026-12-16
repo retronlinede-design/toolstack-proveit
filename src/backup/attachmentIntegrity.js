@@ -43,17 +43,30 @@ export async function attachmentSha256(dataUrl, attachment = {}) {
 
 export const attachmentSourceId = (attachment) => attachment?.storage?.imageId || attachment?.imageId || attachment?.id;
 
-// Same traversal for preview, restore, and reference protection.
-export function attachmentsIn(value) {
-  const attachments = [];
-  if (Array.isArray(value?.attachments)) attachments.push(...value.attachments);
-  if (Array.isArray(value?.availability?.digital?.files)) attachments.push(...value.availability.digital.files);
-  for (const collection of ["evidence", "incidents", "tasks", "strategy", "watchItems", "documents"]) {
-    if (Array.isArray(value?.[collection])) {
-      for (const record of value[collection]) attachments.push(...attachmentsIn(record));
+// A single traversal supplies both the binary references and their owners.
+// Do not scan arbitrary strings or unrelated metadata as file references.
+export function attachmentEntriesIn(value, collection = "root") {
+  const entries = [];
+  for (const [location, list] of [
+    ["attachments", value?.attachments],
+    ["availability.digital.files", value?.availability?.digital?.files],
+  ]) {
+    if (Array.isArray(list)) {
+      for (const attachment of list) {
+        if (attachment && typeof attachment === "object") entries.push({ attachment, record: value, collection, location });
+      }
     }
   }
-  return attachments.filter(Boolean);
+  for (const recordCollection of ["evidence", "incidents", "tasks", "strategy", "watchItems", "documents"]) {
+    if (Array.isArray(value?.[recordCollection])) {
+      for (const record of value[recordCollection]) entries.push(...attachmentEntriesIn(record, recordCollection));
+    }
+  }
+  return entries;
+}
+
+export function attachmentsIn(value) {
+  return attachmentEntriesIn(value).map(({ attachment }) => attachment);
 }
 
 // Index and validate all inline payloads before any restore writes. Older
@@ -74,12 +87,24 @@ export function inspectBackupAttachments(sources, { requireCompleteBinaries = fa
     }
   }
   let missing = 0;
+  let expected = 0;
+  let included = 0;
+  let unbound = 0;
   for (const attachment of attachments) {
     const key = attachmentSourceId(attachment) || attachment;
     const payload = payloads.get(key);
+    const imageId = attachment.storage?.imageId || attachment.imageId;
+    if (imageId) {
+      expected++;
+      if (payload) included++;
+    } else if (attachment.storage?.type === "indexeddb") {
+      expected++;
+      unbound++;
+      if (payload) included++;
+    }
     if (!payload) {
       if (Object.hasOwn(attachment, "backupSha256")) throw new Error("Attachment checksum has no payload.");
-      if (attachment.storage?.imageId || attachment.imageId) missing++;
+      if (imageId || attachment.storage?.type === "indexeddb") missing++;
       continue;
     }
     inspectAttachmentDataUrl(payload.dataUrl, attachment);
@@ -90,18 +115,21 @@ export function inspectBackupAttachments(sources, { requireCompleteBinaries = fa
       payload.sha256 = digest;
     }
   }
-  if (requireCompleteBinaries && missing) {
+  if (requireCompleteBinaries && (missing || unbound)) {
     throw new Error("Backup declares completeness but contains missing attachment binaries.");
   }
-  return { payloads, missing };
+  return { payloads, missing, expected, included, unbound, referenceCount: attachments.length };
 }
 
 export async function verifyBackupAttachmentHashes(sources, options) {
-  const { payloads } = inspectBackupAttachments(sources, options);
+  const { payloads, ...summary } = inspectBackupAttachments(sources, options);
+  let verifiedUniquePayloads = 0;
   // Sequential hashing bounds additional decoded-byte memory to one file.
   for (const { dataUrl, sha256 } of payloads.values()) {
-    if (sha256 && await attachmentSha256(dataUrl) !== sha256) {
-      throw new Error("Attachment checksum verification failed. The backup has not been imported.");
+    if (sha256) {
+      if (await attachmentSha256(dataUrl) !== sha256) throw new Error("Attachment checksum verification failed. The backup has not been imported.");
+      verifiedUniquePayloads++;
     }
   }
+  return { ...summary, uniquePayloadCount: payloads.size, verifiedUniquePayloads };
 }
