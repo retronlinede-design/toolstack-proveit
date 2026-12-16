@@ -26,21 +26,22 @@ test("buildFullBackupAttachment preserves metadata and includes binary payload w
   const result = await buildFullBackupAttachment(attachment, {
     getImageById: async (id) => {
       calls.push(id);
-      return { id, dataUrl: "data:image/png;base64,abc" };
+      return { id, dataUrl: "data:application/octet-stream;base64,YWJj" };
     },
   });
 
   assert.deepEqual(calls, ["img-1"]);
   assert.deepEqual(result, {
     ...attachment,
-    backupDataUrl: "data:image/png;base64,abc",
+    backupDataUrl: "data:application/octet-stream;base64,YWJj",
+    backupSha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   });
   assert.notEqual(result, attachment);
 });
 
 test("buildFullBackupRecord case and quick capture preserve current structure", async () => {
   const deps = {
-    getImageById: async (id) => ({ id, dataUrl: `data:${id}` }),
+    getImageById: async (id) => ({ id, dataUrl: `data:application/octet-stream;base64,${btoa(id)}` }),
   };
   const record = {
     id: "ev-1",
@@ -71,11 +72,11 @@ test("buildFullBackupRecord case and quick capture preserve current structure", 
   const backedCase = await buildFullBackupCase(caseItem, deps);
   const backedCapture = await buildFullBackupQuickCapture(capture, deps);
 
-  assert.equal(backedRecord.attachments[0].backupDataUrl, "data:img-1");
-  assert.equal(backedRecord.availability.digital.files[0].backupDataUrl, "data:img-2");
-  assert.equal(backedCase.evidence[0].attachments[0].backupDataUrl, "data:img-1");
-  assert.equal(backedCase.documents[0].attachments[0].backupDataUrl, "data:img-doc");
-  assert.equal(backedCapture.attachments[0].backupDataUrl, "data:img-cap");
+  assert.equal(backedRecord.attachments[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLTE=");
+  assert.equal(backedRecord.availability.digital.files[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLTI=");
+  assert.equal(backedCase.evidence[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLTE=");
+  assert.equal(backedCase.documents[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLWRvYw==");
+  assert.equal(backedCapture.attachments[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLWNhcA==");
   assert.deepEqual(backedCase.incidents, []);
   assert.deepEqual(backedCase.tasks, []);
   assert.deepEqual(backedCase.strategy, []);
@@ -87,7 +88,7 @@ test("full backup and restore retain legacy Task attachments without changing th
     tasks: [{ id: "task-legacy", title: "Legacy task", attachments: [{ id: "task-att", storage: { imageId: "task-image" } }] }],
   };
   const backed = await buildFullBackupCase(source, {
-    getImageById: async (id) => ({ id, dataUrl: "data:application/pdf;base64,task" }),
+    getImageById: async (id) => ({ id, dataUrl: "data:application/octet-stream;base64,dGFzaw==" }),
   });
   const restoredImages = [];
   const restored = await restoreFullBackupCase(backed, {
@@ -96,7 +97,7 @@ test("full backup and restore retain legacy Task attachments without changing th
   });
 
   assert.equal(backed.tasks[0].id, "task-legacy");
-  assert.equal(backed.tasks[0].attachments[0].backupDataUrl, "data:application/pdf;base64,task");
+  assert.equal(backed.tasks[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,dGFzaw==");
   assert.equal(restored.tasks[0].id, "task-legacy");
   assert.equal(restored.tasks[0].attachments[0].storage.imageId, "restored-task-image");
   assert.equal(restoredImages[0].id, "restored-task-image");
@@ -119,7 +120,7 @@ test("AUDIT-006: full backup payload reports complete binary accounting when eve
       evidence: [{ id: "evidence-available", attachments: [{ id: "att-available", storage: { imageId: "img-available" } }] }],
     }],
   }, {
-    getImageById: async () => ({ dataUrl: "data:image/png;base64,available" }),
+    getImageById: async () => ({ dataUrl: "data:application/octet-stream;base64,YXZhaWxhYmxl" }),
   });
 
   assert.equal(payload.includesBinaryData, true);
@@ -131,7 +132,7 @@ test("AUDIT-006: full backup payload reports complete binary accounting when eve
     complete: true,
     missingReferences: [],
   });
-  assert.equal(payload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:image/png;base64,available");
+  assert.equal(payload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,YXZhaWxhYmxl");
 });
 
 test("AUDIT-006: full backup payload is explicitly partial when one or more referenced binaries are absent", async () => {
@@ -145,7 +146,7 @@ test("AUDIT-006: full backup payload is explicitly partial when one or more refe
       ] }],
     }],
   }, {
-    getImageById: async (id) => id === "img-present" ? { dataUrl: "data:present" } : undefined,
+    getImageById: async (id) => id === "img-present" ? { dataUrl: "data:application/octet-stream;base64,cHJlc2VudA==" } : undefined,
   });
 
   assert.equal(payload.includesBinaryData, false);
@@ -160,7 +161,7 @@ test("AUDIT-006: full backup payload is explicitly partial when one or more refe
       { attachmentId: "att-missing-two", name: "two.pdf", imageId: "img-missing-two", reason: "missing" },
     ],
   });
-  assert.equal(payload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:present");
+  assert.equal(payload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,cHJlc2VudA==");
   assert.equal(payload.data.cases[0].evidence[0].attachments[1].backupDataUrl, undefined);
 });
 
@@ -176,7 +177,7 @@ test("AUDIT-006: full backup preserves available data and records retrieval fail
   }, {
     getImageById: async (id) => {
       if (id === "img-failed") throw new Error("IndexedDB read failed");
-      return { dataUrl: "data:available" };
+      return { dataUrl: "data:application/octet-stream;base64,YXZhaWxhYmxl" };
     },
   });
 
@@ -188,7 +189,7 @@ test("AUDIT-006: full backup preserves available data and records retrieval fail
     complete: false,
     missingReferences: [{ attachmentId: "att-failed", name: "unreadable.png", imageId: "img-failed", reason: "failed" }],
   });
-  assert.equal(payload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:available");
+  assert.equal(payload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,YXZhaWxhYmxl");
 });
 
 test("AUDIT-006: cases without attachments and mixed case/capture data receive truthful aggregate binary accounting", async () => {
@@ -211,7 +212,7 @@ test("AUDIT-006: cases without attachments and mixed case/capture data receive t
     ],
     quickCaptures: [{ id: "capture-three", attachments: [{ id: "att-three", storage: { imageId: "img-three" } }] }],
   }, {
-    getImageById: async (id) => id === "img-one" ? { dataUrl: "data:one" } : undefined,
+    getImageById: async (id) => id === "img-one" ? { dataUrl: "data:application/octet-stream;base64,b25l" } : undefined,
   });
   assert.deepEqual(mixedPayload.binaryData, {
     expected: 3,
@@ -239,13 +240,13 @@ test("restore helpers preserve attachment identity while assigning fresh storage
     id: "att-1",
     name: "photo.png",
     createdAt: "2024-01-01T09:00:00.000Z",
-    backupDataUrl: "data:image/png;base64,abc",
+    backupDataUrl: "data:application/octet-stream;base64,YWJj",
   }, "owner-1", deps);
 
   assert.deepEqual(saved, [{
     id: "generated-id",
     evidenceId: "owner-1",
-    dataUrl: "data:image/png;base64,abc",
+    dataUrl: "data:application/octet-stream;base64,YWJj",
     createdAt: "2024-01-01T09:00:00.000Z",
   }]);
   assert.deepEqual(restored, {
@@ -269,7 +270,7 @@ test("partial recovery removes embedded binary payload when attachment restorati
   try {
     const restored = await restoreFullBackupAttachment({
       id: "att-fail",
-      backupDataUrl: "data:image/png;base64,bad",
+      backupDataUrl: "data:application/octet-stream;base64,YmFk",
     }, "owner-1", {
       generateId: () => "generated-id",
       addImage: async () => {
@@ -309,7 +310,7 @@ test("declared-complete restoration rejects a binary staging failure", async () 
   await assert.rejects(
     () => restoreFullBackupAttachment({
       id: "att-write-fail",
-      backupDataUrl: "data:image/png;base64,bad",
+      backupDataUrl: "data:application/octet-stream;base64,YmFk",
     }, "owner-1", {
       requireCompleteBinaries: true,
       restoreStats,
@@ -335,10 +336,10 @@ test("restoreFullBackupRecord case and quick capture preserve current structure"
   };
   const record = {
     id: "ev-1",
-    attachments: [{ id: "att-1", backupDataUrl: "data:att-1" }],
+    attachments: [{ id: "att-1", backupDataUrl: "data:application/octet-stream;base64,YXR0LTE=" }],
     availability: {
       digital: {
-        files: [{ id: "att-2", backupDataUrl: "data:att-2" }],
+        files: [{ id: "att-2", backupDataUrl: "data:application/octet-stream;base64,YXR0LTI=" }],
       },
     },
   };
@@ -348,11 +349,11 @@ test("restoreFullBackupRecord case and quick capture preserve current structure"
     incidents: [],
     tasks: [],
     strategy: [],
-    documents: [{ id: "doc-1", attachments: [{ id: "doc-att", backupDataUrl: "data:doc" }] }],
+    documents: [{ id: "doc-1", attachments: [{ id: "doc-att", backupDataUrl: "data:application/octet-stream;base64,ZG9j" }] }],
   };
   const capture = {
     id: "cap-1",
-    attachments: [{ id: "cap-att", backupDataUrl: "data:cap" }],
+    attachments: [{ id: "cap-att", backupDataUrl: "data:application/octet-stream;base64,Y2Fw" }],
   };
 
   const restoredRecord = await restoreFullBackupRecord(record, deps);
@@ -371,7 +372,7 @@ test("restoreFullBackupRecord case and quick capture preserve current structure"
 
 test("full backup payload builders return the current top-level shape", async () => {
   const deps = {
-    getImageById: async (id) => ({ id, dataUrl: `data:${id}` }),
+    getImageById: async (id) => ({ id, dataUrl: `data:application/octet-stream;base64,${btoa(id)}` }),
   };
   const caseItem = {
     id: "case-1",
@@ -429,8 +430,8 @@ test("full backup payload builders return the current top-level shape", async ()
   });
   assert.equal(allPayload.data.selectedCaseId, "case-1");
   assert.equal(allPayload.data.activeTab, "evidence");
-  assert.equal(allPayload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:img-1");
-  assert.equal(allPayload.data.quickCaptures[0].attachments[0].backupDataUrl, "data:img-cap");
+  assert.equal(allPayload.data.cases[0].evidence[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLTE=");
+  assert.equal(allPayload.data.quickCaptures[0].attachments[0].backupDataUrl, "data:application/octet-stream;base64,aW1nLWNhcA==");
   assert.deepEqual(allPayload.data.folders, [{ id: "folder-1", name: "Finance" }]);
 
   assert.equal(casePayload.exportType, "FULL_BACKUP_CASE");

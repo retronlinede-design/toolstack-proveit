@@ -12,13 +12,13 @@ test("AUDIT-008: restore preflight runs before emergency backup, attachment rest
   assert.ok(intelligenceIntegrity < source.indexOf("createEmergencyBackupFromDb(`restoreBackupPayload:before:${source}`)"));
   assert.ok(preflight < source.indexOf("createEmergencyBackupFromDb(`restoreBackupPayload:before:${source}`)"));
   assert.ok(source.indexOf("restoreFullBackupCase(caseItem", preflight) > preflight);
-  assert.ok(source.indexOf("await saveCasesAndImages(mergedCases", preflight) > preflight);
+  assert.ok(source.indexOf("await saveCasesAndImages(normalizedCases", preflight) > preflight);
 });
 
 test("atomic restore stages full-backup binaries and commits them with every merged case", () => {
   assert.match(source, /deferWrites: isFullBackup/);
   assert.match(source, /restoreSession\.stagedImages\(\)/);
-  assert.match(source, /saveCasesAndImages\(mergedCases/);
+  assert.match(source, /saveCasesAndImages\(normalizedCases/);
   assert.match(source, /allowIntelligenceLibraryWrite: true/);
 });
 
@@ -27,7 +27,7 @@ test("declared-complete full backups require every binary before the atomic save
   assert.match(source, /binaryData\?\.complete === true/);
   assert.match(source, /requireCompleteBinaries/);
   const strictRestore = source.indexOf("requireCompleteBinaries");
-  const atomicSave = source.indexOf("await saveCasesAndImages(mergedCases");
+  const atomicSave = source.indexOf("await saveCasesAndImages(normalizedCases");
   assert.ok(strictRestore >= 0 && strictRestore < atomicSave);
 });
 

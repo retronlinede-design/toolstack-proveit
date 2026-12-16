@@ -5,7 +5,7 @@ import { createRestoreSession } from "./restoreSession.js";
 import { addImageToDb, saveCaseToDb } from "../storage.js";
 import { normalizeStoredCase } from "../domain/caseNormalization.js";
 
-const attachment = (id = "X", bytes = "IMPORTED") => ({ id: `att-${id}`, imageId: id, storage: { type: "indexeddb", imageId: id }, backupDataUrl: bytes });
+const attachment = (id = "X", bytes = "IMPORTED") => ({ id: `att-${id}`, imageId: id, storage: { type: "indexeddb", imageId: id }, backupDataUrl: "data:application/octet-stream;base64," + btoa(bytes) });
 const caseWith = (id, attachments) => ({ id, evidence: [{ id: `record-${id}`, attachments }] });
 function fixture(sources, { failSave = false, candidates = [] } = {}) {
   const images = new Map([["X", { id: "X", dataUrl: "ORIGINAL" }]]);
@@ -37,7 +37,7 @@ function fixture(sources, { failSave = false, candidates = [] } = {}) {
 test("AUDIT-002: imported image ID collision leaves ORIGINAL bytes untouched", async () => {
   const images = new Map([["X", { id: "X", dataUrl: "ORIGINAL" }]]);
   const restored = await restoreFullBackupCase({ id: "case", evidence: [{ id: "record", attachments: [
-    { id: "attachment", storage: { type: "indexeddb", imageId: "X" }, backupDataUrl: "IMPORTED" },
+    { id: "attachment", storage: { type: "indexeddb", imageId: "X" }, backupDataUrl: "data:application/octet-stream;base64," + btoa("IMPORTED") },
   ] }] }, {
     generateId: () => "fresh",
     saveImage: async (image) => images.set(image.id, image),
@@ -49,7 +49,7 @@ test("AUDIT-002: imported image ID collision leaves ORIGINAL bytes untouched", a
   assert.equal(images.get("X").dataUrl, "ORIGINAL");
   const restoredId = restored.evidence[0].attachments[0].storage.imageId;
   assert.notEqual(restoredId, "X");
-  assert.equal(images.get(restoredId).dataUrl, "IMPORTED");
+  assert.equal(images.get(restoredId).dataUrl, "data:application/octet-stream;base64," + btoa("IMPORTED"));
 });
 
 test("AUDIT-002: case-save failure cleans only fresh binaries, preserving local bytes", async () => {
@@ -80,7 +80,7 @@ test("AUDIT-002: successful non-colliding restore persists remapped bytes and su
   assert.equal(stored.imageId, "fresh-1");
   assert.equal(stored.id, "att-remote");
   assert.equal(stored.backupDataUrl, undefined);
-  assert.equal(f.images.get(stored.storage.imageId).dataUrl, "IMPORTED");
+  assert.equal(f.images.get(stored.storage.imageId).dataUrl, "data:application/octet-stream;base64," + btoa("IMPORTED"));
   assert.deepEqual(f.deleted, []);
 });
 
@@ -99,7 +99,7 @@ test("AUDIT-002: repeated parallel and reference-only IDs share one binary acros
   f.session.commit(restored[1]);
   await f.session.cleanup();
   assert.deepEqual(f.deleted, []);
-  assert.equal(f.images.get("fresh-1").dataUrl, "IMPORTED");
+  assert.equal(f.images.get("fresh-1").dataUrl, "data:application/octet-stream;base64," + btoa("IMPORTED"));
   assert.equal(f.images.get("X").dataUrl, "ORIGINAL");
 });
 

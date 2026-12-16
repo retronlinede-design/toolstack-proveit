@@ -35,5 +35,5 @@ test("restore repeats the stale-baseline check before emergency backup and atomi
   const staleCheck = restore.indexOf("matchesImportPreviewBaseline(expectedPreviewBaseline");
   assert.ok(staleCheck >= 0);
   assert.ok(staleCheck < restore.indexOf("createEmergencyBackupFromDb(`restoreBackupPayload:before:${source}`)"));
-  assert.match(restore, /await saveCasesAndImages\(mergedCases/);
+  assert.match(restore, /await saveCasesAndImages\(normalizedCases/);
 });

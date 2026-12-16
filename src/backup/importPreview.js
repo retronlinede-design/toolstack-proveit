@@ -20,7 +20,9 @@ function isObject(value) {
 }
 
 function jsonClone(value) {
-  return value == null ? value : JSON.parse(JSON.stringify(value));
+  return value == null ? value : JSON.parse(JSON.stringify(value, (key, item) =>
+    key === "backupDataUrl" || key === "backupSha256" ? undefined : item
+  ));
 }
 
 function stableValue(value) {
@@ -185,6 +187,7 @@ function warningsFor({ payload, preflight, replacementSignals, attachments, quic
   if (replacementSignals.sparseFields) warnings.push(`Sparse patches omit ${replacementSignals.sparseFields} existing field${replacementSignals.sparseFields === 1 ? "" : "s"}; omitted fields are retained by the existing merge rules.`);
   if (replacementSignals.explicitEmptyValues) warnings.push(`${replacementSignals.explicitEmptyValues} explicit empty value${replacementSignals.explicitEmptyValues === 1 ? " is" : "s are"} supplied and may replace matching values.`);
   if (attachments.declared && (attachments.declared.complete === false || (attachments.declared.missing || 0) > 0 || (attachments.declared.failed || 0) > 0)) warnings.push("The backup declares incomplete or missing attachment binaries. Declared completeness does not guarantee restoration success.");
+  if (preflight.isFullBackup && payload?.attachmentIntegrity !== "sha256-v1") warnings.push("This older backup lacks a required attachment checksum manifest. Encoded payloads can be checked, but their original byte integrity cannot be independently established.");
   if (preflight.isFullBackup && !attachments.declared) warnings.push("This full backup does not declare attachment completeness; attachment restoration cannot be confirmed from this preview.");
   if (quickCaptures.skippedBecauseCaseBackup) warnings.push("Quick captures in a selected-case backup are not imported by the existing restore workflow.");
   if (formatSummary(payload, preflight).legacy) warnings.push("Legacy backup compatibility applies; review the import carefully before confirmation.");
@@ -195,7 +198,7 @@ export function buildImportPreview(payload, snapshot = {}) {
   const state = normalizeSnapshot(snapshot);
   const baseline = createImportPreviewBaseline(state);
   const currentCaseIds = state.cases.map((caseItem) => caseItem?.id).filter(Boolean);
-  const preflight = preflightBackupPayload(payload, { existingCaseIds: currentCaseIds });
+  const preflight = preflightBackupPayload(payload, { existingCaseIds: currentCaseIds, existingCases: state.cases });
   const format = formatSummary(payload, preflight);
   if (!preflight.ok) {
     return { ok: false, validation: { ok: false, reason: preflight.reason }, format, baseline, warnings: [preflight.reason] };
