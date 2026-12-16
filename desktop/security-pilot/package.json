@@ -5,8 +5,9 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
-    "test": "node --test securityPilot.test.mjs",
-    "pilot": "node run.mjs"
+    "test": "node --test --test-concurrency=1 securityPilot.test.mjs encryptedWorkspacePilot.test.mjs",
+    "pilot": "node run.mjs",
+    "workspace": "node runWorkspace.mjs"
   },
   "dependencies": {
     "age-encryption": "0.3.1",

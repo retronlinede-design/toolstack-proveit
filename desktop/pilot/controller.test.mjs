@@ -176,7 +176,7 @@ test("checkpoint diagnostics identify failing stage without disclosing paths or 
 
 test("checkpoint flush uses writable nontruncating file handle on Windows and other platforms", async () => {
   const { readFile } = await import("node:fs/promises");
-  const source = await readFile(new URL("../syntheticVault.mjs", import.meta.url), "utf8");
+  const source = await readFile(new URL("../vaultCore.mjs", import.meta.url), "utf8");
   assert.match(source, /openSync\(temporary, "r\+"\)/);
   assert.match(source, /fsyncSync\(fd\)/);
   assert.match(source, /linkSync\(temporary, dest\)/);

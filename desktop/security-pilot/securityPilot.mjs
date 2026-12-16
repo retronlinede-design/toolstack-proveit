@@ -1,7 +1,7 @@
 // Isolated STORAGE-05A proof only. No live data, user inputs, or production vaults.
 // Do not load this native SQLite library into the same process as node:sqlite.
 import Database from "better-sqlite3-multiple-ciphers";
-import { Encrypter, Decrypter, generateIdentity, identityToRecipient } from "age-encryption";
+import { generateIdentity, identityToRecipient } from "age-encryption";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, existsSync, readFileSync, writeFileSync, copyFileSync,
   openSync, closeSync, fsyncSync, statSync, renameSync, rmSync, readdirSync, constants } from "node:fs";
@@ -9,6 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { assert, SecurityPilotAssertionError, configureKey, validateKeyPayload as validateShared,
+  createKeyEnvelopes as createShared, unlockEnvelope as unlockShared } from "./securityPrimitives.mjs";
+export { SecurityPilotAssertionError };
 const KEY_FORMAT = "PROVEIT-SYNTHETIC-KEY-v1";
 const APP_ID = 0x50565335; // deliberately different from production or STORAGE-03
 const SCHEMA = 1;
@@ -18,13 +21,7 @@ const DB_FILE = "vault.sqlite";
 const PASSWORD_FILE = "password-key.age";
 const RECOVERY_FILE = "recovery-key.age";
 const COMPLETION_FILE = "complete.json";
-const keyFormat = /^[0-9a-f]{64}$/;
-const uuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const digest = value => createHash("sha256").update(value).digest("hex");
-export class SecurityPilotAssertionError extends Error {
-  constructor(message) { super(message); this.name = "SecurityPilotAssertionError"; }
-}
-const assert = (condition, message) => { if (!condition) throw new SecurityPilotAssertionError(message); };
 const newKey = () => randomBytes(32).toString("hex");
 const contains = (bytes, value) => bytes.includes(Buffer.from(value));
 
@@ -46,54 +43,9 @@ function requireEncrypted(path, forbidden = [MARKER]) {
   assert(bytes.length >= 16 && !bytes.subarray(0, 16).equals(HEADER), "Unexpected plaintext SQLite header.");
   for (const value of forbidden) assert(!contains(bytes, value), "Plaintext marker or key appeared in an on-disk file.");
 }
-function validateKeyPayload(value) {
-  assert(value && value.format === KEY_FORMAT && uuidFormat.test(value.vaultId) && keyFormat.test(value.databaseKey), "Invalid synthetic key envelope.");
-  assert(Object.keys(value).sort().join(",") === "databaseKey,format,vaultId", "Unexpected synthetic key fields.");
-  return value;
-}
-
-// Use two independent interoperable age files. The recovery identity is never
-// stored alongside the backup; only its public recipient is used to wrap the key.
-async function createKeyEnvelopes(payload, password, recoveryRecipient) {
-  validateKeyPayload(payload);
-  const text = JSON.stringify(payload);
-  const primary = new Encrypter();
-  primary.setScryptWorkFactor(18);
-  primary.setPassphrase(password);
-  const recovery = new Encrypter();
-  recovery.addRecipient(recoveryRecipient);
-  return {
-    password: Buffer.from(await primary.encrypt(text)),
-    recovery: Buffer.from(await recovery.encrypt(text)),
-  };
-}
-
-async function unlockEnvelope(file, { password, recoveryIdentity }) {
-  // Internally generated inputs only. Bound envelope size before parsing.
-  assert(statSync(file).size <= 64 * 1024, "Key envelope exceeds synthetic limit.");
-  assert((typeof password === "string") !== (typeof recoveryIdentity === "string"), "Select exactly one unlock path.");
-  const decrypter = new Decrypter();
-  if (typeof password === "string") decrypter.addPassphrase(password);
-  else decrypter.addIdentity(recoveryIdentity);
-  return validateKeyPayload(JSON.parse(await decrypter.decrypt(readFileSync(file), "text")));
-}
-
-function configureKey(db, key) {
-  assert(keyFormat.test(key), "Invalid database key.");
-  // Use only fixed trusted parameters. The 256-bit random value is supplied as
-  // a hex-text passphrase, not user input or the recovery password.
-  db.pragma("cipher='chacha20'");
-  db.pragma("legacy=0");
-  db.pragma("plaintext_header_size=0");
-  assert(db.pragma("cipher", { simple: true }) === "chacha20" &&
-    String(db.pragma("legacy", { simple: true })) === "0" &&
-    String(db.pragma("plaintext_header_size", { simple: true })) === "0", "Required cipher profile is unavailable.");
-  db.pragma("key='" + key + "'");
-  db.pragma("temp_store=MEMORY");
-  assert(db.pragma("temp_store", { simple: true }) === 2, "Temporary storage is not memory-only.");
-  db.pragma("foreign_keys=ON");
-  db.pragma("trusted_schema=OFF");
-}
+const validateKeyPayload = value => validateShared(value, KEY_FORMAT);
+const createKeyEnvelopes = (value, password, recipient) => createShared(value, password, recipient, KEY_FORMAT);
+const unlockEnvelope = (file, credentials) => unlockShared(file, credentials, KEY_FORMAT);
 
 function openEncrypted(path, payload, { create = false, writable = false } = {}) {
   const { databaseKey, vaultId } = validateKeyPayload(payload);

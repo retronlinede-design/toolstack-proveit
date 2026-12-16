@@ -28,3 +28,24 @@ Use a fresh terminal or restore the previous environment value if it was set. No
 `npm test --prefix desktop/security-pilot`. Set `PROVEIT_SECURITY_SCALE=1` for the optional 81-file scale case. The root test runner skips isolated executable tests if their dependencies are not installed; use this isolated command for the proof rather than installing dependencies into main. All passwords and recovery identities are generated for the test. The pilot uses a deliberately minimal case schema; full repository integration, Windows support, backup destination selection, unlock/lock UI, actual offline recovery key handling, key rotation/revocation, authenticated metadata, crash/rollback and independent external recovery drills remain gated.
 
 References: https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_chacha20/ ; https://utelle.github.io/SQLite3MultipleCiphers/docs/features/feat_rekey/ ; https://github.com/m4heshd/better-sqlite3-multiple-ciphers/releases ; https://github.com/FiloSottile/typage ; https://age-encryption.org/v1
+
+## STORAGE-05B — full repository under encryption
+
+The same transactional workspace repository and case-write policy used by the plaintext STORAGE-03 pilot now run behind a separate synthetic SQLite3MC adapter. The browser continues to use its existing storage provider. This test generates its own backup using the actual backup builder, reconciles records, workspace metadata and original bytes, and deliberately preserves one acknowledged missing historical Task attachment. It refuses to open a missing database by creating a new empty one, rejects stale revisions and incomplete writes, checks live ciphertext/WAL, and verifies a separately restored checkpoint with either generated credential. The newer active version remains unchanged.
+
+Run without any arguments or user data:
+
+```powershell
+node desktop/security-pilot/runWorkspace.mjs
+```
+
+For the Windows Electron compatibility run, use the same pinned runtime and environment variable as 05A, but run `desktop/security-pilot/runWorkspace.mjs` instead. Expected: seven PASS lines and JSON with `passed: true`, `encrypted: true`, 2 cases, 4 folders, 2 originals, 3/4 available references (one intentional missing reference), checkpoint revision 8, active revision 9.
+
+Optional developer-only scale test (10 generated cases, 81 originals of 1.5 MB each, 157/158 available references):
+```powershell
+$env:PROVEIT_ENCRYPTED_WORKSPACE_SCALE = "1"
+node --max-old-space-size=4096 --test desktop/security-pilot/encryptedWorkspacePilot.test.mjs
+Remove-Item Env:PROVEIT_ENCRYPTED_WORKSPACE_SCALE
+```
+
+This still does not connect to the desktop GUI or support real case import. Abrupt termination/power-loss and external-device recovery, complete key lifecycle and security review, packaging, lock/unlock UX, and staged migration of a verified real backup remain separate gates. The synthetic missing reference is not repaired or silently deleted.
