@@ -1,4 +1,4 @@
-import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
+import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, readPilotWorkspace, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
 import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
@@ -76,6 +76,7 @@ import {
 import { normalizeCaseIssues } from "./domain/issueDomain.js";
 import { mergeImportedCasesWithIntelligence } from "./domain/caseImport.js";
 import { normalizeStoredCase } from "./domain/caseNormalization.js";
+import { casesForFolder, effectiveCaseFolderId } from "./domain/caseFolderView.js";
 import { buildTrackingRecordText, DEFAULT_TRACKING_RECORD_TABLE_TEXT, replaceTrackingRecordTableText } from "./domain/trackingRecordFormat.js";
 
 const lastUsedGroupByType = {};
@@ -795,11 +796,12 @@ function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss }) {
 export default function ProveItApp() {
   const [cases, setCases] = useState([]);
   const [loadingCases, setLoadingCases] = useState(true);
+  const [caseLoadError, setCaseLoadError] = useState(false);
   const [caseSearchQuery] = useState("");
   const [caseSort, setCaseSort] = useState("updated");
   const [folderSort, setFolderSort] = useState("activity");
   const [caseFolders, setCaseFolders] = useState(() => readCaseFolders());
-  const [activeFolderId, setActiveFolderId] = useState(null);
+  const [activeFolderId, setActiveFolderId] = useState(desktopPilot ? "all" : null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [folderNameInput, setFolderNameInput] = useState("");
   const folderNameInputRef = useRef(null);
@@ -967,7 +969,7 @@ export default function ProveItApp() {
     }
   };
 
-  const navigateDashboard = (folderId = null) => {
+  const navigateDashboard = (folderId = desktopPilot ? "all" : null) => {
     setSelectedCaseId(null);
     setActiveFolderId(folderId);
     setMobileSidebarOpen(false);
@@ -2405,10 +2407,7 @@ export default function ProveItApp() {
 
   const caseListItems = useMemo(() => {
     const query = normalizeSearchText(caseSearchQuery);
-    const filteredCases = cases.filter((caseItem) => {
-      if (!activeFolderId) return false;
-      if (activeFolderId === "unfiled" && caseItem?.folderId) return false;
-      if (activeFolderId !== "all" && activeFolderId !== "unfiled" && caseItem?.folderId !== activeFolderId) return false;
+    const filteredCases = casesForFolder(cases, caseFolders, activeFolderId).filter((caseItem) => {
       if (!query) return true;
       return [caseItem?.name, caseItem?.category]
         .map(normalizeSearchText)
@@ -2432,19 +2431,10 @@ export default function ProveItApp() {
     });
 
     return sortedCases;
-  }, [cases, caseSearchQuery, caseSort, activeFolderId]);
+  }, [cases, caseFolders, caseSearchQuery, caseSort, activeFolderId]);
 
-  const getFolderCaseCount = (folderId) => {
-    if (folderId === "all") return cases.length;
-    if (folderId === "unfiled") return cases.filter((caseItem) => !caseItem?.folderId).length;
-    return cases.filter((caseItem) => caseItem?.folderId === folderId).length;
-  };
-
-  const getCasesForFolder = (folderId) => {
-    if (folderId === "all") return cases;
-    if (folderId === "unfiled") return cases.filter((caseItem) => !caseItem?.folderId);
-    return cases.filter((caseItem) => caseItem?.folderId === folderId);
-  };
+  const getCasesForFolder = (folderId) => casesForFolder(cases, caseFolders, folderId);
+  const getFolderCaseCount = (folderId) => getCasesForFolder(folderId).length;
 
   const getFolderLastActivityTimestamp = (folderId) =>
     getCasesForFolder(folderId).reduce((latestTimestamp, caseItem) => {
@@ -2655,8 +2645,12 @@ export default function ProveItApp() {
     
     async function loadCases() {
       try {
-        const loadedCases = await getAllCases();
+        const desktopSnapshot = desktopPilot ? await readPilotWorkspace() : null;
+        const loadedCases = desktopSnapshot ? desktopSnapshot.cases : await getAllCases();
         if (mounted) {
+          if (desktopSnapshot) {
+            setCaseFolders(desktopSnapshot.workspace.folders.map(normalizeCaseFolder).filter(Boolean));
+          }
           // Sort newest first using updatedAt or createdAt
           loadedCases.sort((a, b) => {
             const dateA = new Date(a.updatedAt || a.createdAt || 0);
@@ -2666,6 +2660,7 @@ export default function ProveItApp() {
           const metadataStore = readSequenceGroupMetaStore();
           const validStoredCases = loadedCases.filter((caseItem) => validateStoredCaseForNormalization(caseItem).ok);
           const rejectedStoredCases = loadedCases.filter((caseItem) => !validateStoredCaseForNormalization(caseItem).ok);
+          if (desktopPilot && rejectedStoredCases.length) throw new Error("Stored case structure could not be displayed; no data was changed.");
           const normalized = validStoredCases.map((caseItem) => normalizeStoredCase(caseItem, {
             sequenceGroupMeta: getSequenceGroupMetaForCase(caseItem.id, metadataStore),
           }));
@@ -2676,6 +2671,7 @@ export default function ProveItApp() {
       } catch (error) {
         console.error("Failed to load cases", error);
         if (mounted) {
+          setCaseLoadError(true);
           showAppNotice("error", "Could not load saved cases.");
         }
       } finally {
@@ -2794,10 +2790,10 @@ export default function ProveItApp() {
   }, [activeTab]);
 
   useEffect(() => {
-    if (desktopPilot && !loadingCases) {
+    if (desktopPilot && !loadingCases && !caseLoadError) {
       void savePilotManagement("navigation",{selectedCaseId,activeTab}).catch(error => showAppNotice("warning", error.message || "Could not save navigation."));
     }
-  }, [selectedCaseId,activeTab,loadingCases,showAppNotice]);
+  }, [selectedCaseId,activeTab,loadingCases,caseLoadError,showAppNotice]);
 
   const exportSelectedCaseBackup = async () => {
     if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
@@ -3737,6 +3733,17 @@ const handleRecordFiles = async (event) => {
         </button>
       </div>
 
+      {desktopPilot && <button
+        type="button"
+        onClick={() => toggleFolderView("all")}
+        aria-pressed={activeFolderId === "all"}
+        className={`case-folder-card mt-4 flex w-full max-w-xl items-center gap-2.5 rounded-xl border p-3.5 text-left transition-colors ${activeFolderId === "all" ? "case-folder-card-active" : "border-neutral-200 bg-neutral-50 hover:border-neutral-300 hover:bg-white"}`}
+      >
+        <FolderOpen className="h-5 w-5 shrink-0" />
+        <span className="min-w-0 flex-1 text-base font-semibold">All Cases</span>
+        <span className="text-xs">{cases.length} {cases.length === 1 ? "case" : "cases"}</span>
+      </button>}
+
       <button
         type="button"
         onClick={() => toggleFolderView("unfiled")}
@@ -4073,7 +4080,7 @@ const handleRecordFiles = async (event) => {
                   >
                     Folder
                     <select
-                      value={c.folderId || "unfiled"}
+                      value={effectiveCaseFolderId(c, caseFolders)}
                       onClick={(e) => e.stopPropagation()}
                       onChange={(e) => {
                         e.stopPropagation();
@@ -4285,8 +4292,8 @@ const handleRecordFiles = async (event) => {
   }
 
   const sidebarItems = [
-    { label: "Home", icon: House, onClick: () => navigateDashboard(), active: onCaseListPage && !activeFolderId },
-    { label: "Folders", icon: Folder, onClick: () => navigateDashboard(), active: onCaseListPage && !activeFolderId },
+    { label: "Home", icon: House, onClick: () => navigateDashboard(), active: onCaseListPage && (!activeFolderId || activeFolderId === "all") },
+    { label: "Folders", icon: Folder, onClick: () => navigateDashboard(), active: onCaseListPage && (!activeFolderId || activeFolderId === "all") },
     { label: "Export / Import", icon: Download, onClick: () => { setExportImportOpen(true); setMobileSidebarOpen(false); } },
     { label: "Settings", icon: Settings, onClick: () => { setSettingsOpen(true); setMobileSidebarOpen(false); } },
   ].filter(item => !desktopPilot || !["Export / Import", "Settings"].includes(item.label));
@@ -4311,6 +4318,7 @@ const handleRecordFiles = async (event) => {
             type="button"
             title={sidebarCollapsed ? "New Case" : undefined}
             aria-label="New Case"
+            disabled={desktopPilot && (loadingCases || caseLoadError)}
             onClick={() => { openCreateCaseModal(); setMobileSidebarOpen(false); }}
             className="proveit-sidebar-new-case"
           >
@@ -5131,6 +5139,8 @@ const handleRecordFiles = async (event) => {
 
         {loadingCases ? (
           <div className="p-8 text-center text-neutral-500">Loading cases...</div>
+        ) : desktopPilot && caseLoadError ? (
+          <div role="alert" className="rounded-xl border border-red-500 bg-red-950 p-4 text-red-100">Saved cases could not be loaded. Close this window and check the saved case list on the secure dashboard. Do not create replacement cases.</div>
         ) : cases.length === 0 ? (
           renderEmptyState()
         ) : selectedCaseRequiresPin ? (

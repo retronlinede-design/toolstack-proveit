@@ -73,6 +73,9 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     if (!vault || recoveryPending) return base;
     const info = vault.verify();
     const cases=await readGeneratedCases(vault);
+    const folders=vault.readWorkspace().folders;
+    const savedCases=cases.map(c=>({id:c.id,name:c.name,revision:c.revision,folderId:c.folderId || null,
+      folderName:folders.find(f=>f.id===c.folderId)?.name || (c.folderId?"Folder unavailable (shown in Inbox)":"Inbox")}));
     const item=cases.find(c=>c.id===CASE_ID);
     const fixture = item?.incidents?.find(x => x.id === RECORD_ID);
     const sampleAttachments = {image:0,pdf:0,text:0,word:0};
@@ -85,7 +88,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: info.recordCounts.incidents,
       ...(fixture && TITLES.includes(fixture.title) ? { caseView: { generatedTitle: fixture.title, evidenceCount: item?.evidence?.length || 0 } } : {}),
       sampleAttachments, originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: info.recordCounts.evidence,
-      recordCounts:info.recordCounts, folderCount:info.folderCount, workspaceRevision:info.workspaceRevision, caseRevisions:cases.map(c=>({id:c.id,revision:c.revision})), missingReferences: info.currentMissingReferences,
+      savedCases, recordCounts:info.recordCounts, folderCount:info.folderCount, workspaceRevision:info.workspaceRevision, caseRevisions:cases.map(c=>({id:c.id,revision:c.revision})), missingReferences: info.currentMissingReferences,
       canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
       backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, workspaceRevision:backup.workspaceRevision ?? null, caseRevisions:backup.caseRevisions ?? null, bytes: backup.bytes ?? null } : null,
       restored: restored || null };

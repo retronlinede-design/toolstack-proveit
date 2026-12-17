@@ -15,7 +15,7 @@ function getSourceSlice(startNeedle, endNeedle) {
 test("startup case load does not save empty/default cases back to IndexedDB", () => {
   const startupLoadEffect = getSourceSlice("// Load cases from IndexedDB", "// Load images when a case is selected");
 
-  assert.match(startupLoadEffect, /const loadedCases = await getAllCases\(\)/);
+  assert.match(startupLoadEffect, /const loadedCases = desktopSnapshot \? desktopSnapshot\.cases : await getAllCases\(\)/);
   assert.match(startupLoadEffect, /setCases\(normalized\)/);
   assert.doesNotMatch(startupLoadEffect, /saveCase\s*\(/);
   assert.doesNotMatch(startupLoadEffect, /deleteCase\s*\(/);

@@ -15,7 +15,7 @@ const hash = path => createHash("sha256").update(readFileSync(path)).digest("hex
 const expectCode = (promise, code) => assert.rejects(promise, error => error?.code === code);
 const assertLocked = status => {
   assert.equal(status.state, "locked");
-  for (const key of ["caseCount", "incidentCount", "originalCount", "revision", "backup", "restored", "recoveryKey", "databaseKey"]) assert.equal(Object.hasOwn(status,key),false);
+  for (const key of ["caseCount", "incidentCount", "originalCount", "revision", "backup", "restored", "recoveryKey", "databaseKey", "savedCases"]) assert.equal(Object.hasOwn(status,key),false);
 };
 
 test("secure desktop lifecycle: create, recovery acknowledgement, lock, both reopens, checkpoint and independent restores", { skip: !api }, async () => {

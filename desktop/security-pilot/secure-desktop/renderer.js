@@ -42,12 +42,18 @@ function render(result) {
     for (const name of ["caseCount", "incidentCount", "originalCount", "revision"]) $(name).textContent = String(model[name]);
     $("verified").textContent = model.encrypted && model.verified ? "Encrypted database verified" : "Verification unavailable";
     $("missing").textContent = model.missingReferences === 0 ? "No missing originals" : model.missingReferences + " missing originals";
+    $("savedCases").replaceChildren(...(model.savedCases || []).map(item => {
+      const row = document.createElement("li");
+      row.textContent = item.name + " · " + item.folderName + " · revision " + item.revision;
+      return row;
+    }));
     const b = model.backup;
     $("backupState").textContent = !b ? "No checkpoint created yet." : !b.verified ? "Existing generation found. Verify before relying on it." :
       "Verified · " + (b.revision == null ? "" : "case revision " + b.revision + " · ") + Math.round(b.bytes / 1024) + " KiB";
     $("restoreState").textContent = model.restored?.verified ? "Passed using " + model.restored.method + " · restored case revision " + model.restored.revision + " · active revision " + model.revision : "";
   } else {
     $("workspaceName").textContent = "";
+    $("savedCases").replaceChildren();
     for (const name of ["caseCount", "incidentCount", "originalCount", "revision"]) $(name).textContent = "—";
     for (const name of ["verified", "missing", "backupState", "restoreState"]) $(name).textContent = "";
   }
@@ -56,6 +62,7 @@ function render(result) {
 }
 function unavailable() {
   for (const section of sections) $(section).hidden = true;
+  $("savedCases").replaceChildren();
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
   for (const name of ["workspaceName","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";

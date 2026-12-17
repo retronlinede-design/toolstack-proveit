@@ -17,6 +17,11 @@ export function seedWorkspace(state) {
     if (state[field] != null) localStorage.setItem("toolstack.proveit.v1." + key, field === "activeTab" ? state[field] : JSON.stringify(state[field]));
   }
 }
+export async function readPilotWorkspace() {
+  const snapshot = await invoke("snapshot");
+  if (snapshot.syntheticOnly !== true || !Array.isArray(snapshot.cases) || !Array.isArray(snapshot.workspace?.folders)) throw new Error("Encrypted workspace snapshot unavailable.");
+  return snapshot;
+}
 export async function readDiagnosticImages() { return (await invoke("snapshot")).images; }
 export async function stagePilotAttachments(context) { return (await invoke("stage",context)).attachments; }
 export async function discardPilotAttachments() { await invoke("discard"); }

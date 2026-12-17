@@ -122,3 +122,22 @@ No production data, deletion, arbitrary attachment upload, bulk import, general
 case replacement, issue/task/watch/goal editing, GPT import, package install,
 or online retirement is authorized by this test. Production path, recovery,
 migration reconciliation and genuine-file handling remain separate gates.
+
+## STORAGE-07C visibility follow-up
+A Windows test reported that a case appeared missing in the application, despite
+the native diagnostic and independent restore verifying two cases. The exact
+cause on Windows is not yet established. Desktop Home now opens an unfiltered
+All Cases view; the All Cases selector is available independently of folders.
+Missing folder references appear in Inbox without changing stored case metadata.
+The full application loads coherent case/folder data from a single verified
+native snapshot and shows a persistent error rather than permitting replacement
+case creation when loading fails. The unlocked secure dashboard also lists the
+generated case names, folder names and revisions directly from the native vault;
+Copy test result includes that list. Locked/error states clear the list. The
+older case-file button explicitly identifies itself as the original sample only.
+
+On Windows reopen the same synthetic workspace, confirm its two saved cases in
+the secure dashboard, open the full ProveIt test app, click Home, and check All
+Cases. Do not create a replacement case or import real data. Copy the summary
+if any name differs or fails to appear. No vault migration or destructive action
+is part of this follow-up.

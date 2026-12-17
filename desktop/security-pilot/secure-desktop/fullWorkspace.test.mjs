@@ -115,7 +115,7 @@ test("desktop renderer platform uses only bridge, memory preferences, and fails 
   const {workspaceRepository:repo}=await import("./full-app/repository.js");
   const runtime=await import("./full-app/runtime.js");
   const calls=[];
-  globalThis.proveitFullApp={snapshot:async()=>{calls.push("snapshot");return{cases:[{id:CASE_ID,revision:1}],workspace:{},images:[],diagnostics:{},inventory:{}};},
+  globalThis.proveitFullApp={snapshot:async()=>{calls.push("snapshot");return{syntheticOnly:true,cases:[{id:CASE_ID,revision:1}],workspace:{folders:[]},images:[],diagnostics:{},inventory:{}};},
     record:async request=>{calls.push(request.recordType);return{case:{id:CASE_ID,revision:2}};}};
   try {
     assert.equal((await repo.getAllCases())[0].id,CASE_ID);
@@ -127,7 +127,10 @@ test("desktop renderer platform uses only bridge, memory preferences, and fails 
     assert.equal(runtime.localStorage.getItem("toolstack.proveit.v1.activeTab"),"evidence");
     assert.equal(runtime.sessionStorage.getItem("toolstack.proveit.v1.activeTab"),null);
     assert.equal((await runtime.savePilotRecord({recordType:"incidents"})).revision,2);
-    assert.deepEqual(calls,["snapshot","incidents"]);
+    assert.equal((await runtime.readPilotWorkspace()).cases[0].id,CASE_ID);
+    assert.deepEqual(calls,["snapshot","incidents","snapshot"]);
+    globalThis.proveitFullApp.snapshot=async()=>({cases:[],workspace:{folders:[]}});
+    await assert.rejects(runtime.readPilotWorkspace(),/snapshot unavailable/);
     delete globalThis.proveitFullApp;
     await assert.rejects(repo.getAllCases(),/unavailable/);
   }finally{delete globalThis.proveitFullApp;}
@@ -308,6 +311,10 @@ test("generated multi-case commands isolate case revisions, originals, folders a
     assert.equal(snapshot.workspace.folders.find(f=>f.id===folder.id).name,"Test renamed folder");
     const status=await c.execute("status");assert.equal(status.caseCount,2);assert.equal(status.folderCount,snapshot.workspace.folders.length);
     assert.equal(status.recordCounts.documents,1);assert.equal(status.recordCounts.parties,1);
+    assert.deepEqual(status.savedCases.find(x=>x.id===item.id),{id:item.id,name:item.name,revision:item.revision,folderId:folder.id,folderName:"Test renamed folder"});
+    const {casesForFolder}=await import("../../../src/domain/caseFolderView.js");
+    assert.deepEqual(casesForFolder(snapshot.cases,snapshot.workspace.folders,"all"),snapshot.cases);
+    assert.deepEqual(casesForFolder(snapshot.cases,snapshot.workspace.folders,folder.id),[item]);
     const checkpoint=await c.execute("checkpoint");assert.equal(checkpoint.backup.verified,true);
     assert.deepEqual(checkpoint.backup.caseRevisions,status.caseRevisions);
     assert.equal(checkpoint.backup.workspaceRevision,status.workspaceRevision);
@@ -317,6 +324,7 @@ test("generated multi-case commands isolate case revisions, originals, folders a
     await c.execute("lock");await c.close();c=api.createSecureDesktopController({chooseDirectory:async()=>selected});
     await c.execute("choose");await c.execute("unlockPassword",password);
     const reopened=await run("prepare");
-    assert.deepEqual(reopened.cases,snapshot.cases);assert.deepEqual(reopened.workspace,snapshot.workspace);assert.deepEqual(reopened.images,snapshot.images);
+    assert.deepEqual(reopened.cases,snapshot.cases);assert.deepEqual(reopened.workspace,snapshot.workspace);
+    assert.deepEqual((await c.execute("status")).savedCases,status.savedCases);assert.deepEqual(reopened.images,snapshot.images);
   } finally {await c.close();if(root)rmSync(root,{recursive:true,force:true});}
 });
