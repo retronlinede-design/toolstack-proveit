@@ -2,17 +2,17 @@ import { createRoot } from "react-dom/client";
 import App from "../../../../src/App.jsx";
 import "../../../../src/index.css";
 import { invoke } from "./bridge.js";
-import { seedWorkspace, setDesktopReadOnly } from "./runtime.js";
+import { initializeDesktopSnapshot } from "./runtime.js";
+import { safeCandidateViewError } from "./candidateViewData.js";
 const root = createRoot(document.getElementById("root"));
 async function start() {
   try {
     const result = await invoke("snapshot");
     if (result.syntheticOnly !== true && !(result.syntheticOnly===false && result.readOnly===true)) throw new Error("Expected verified workspace.");
-    setDesktopReadOnly(result.readOnly===true);
-    seedWorkspace(result.workspace);
+    initializeDesktopSnapshot(result);
     root.render(<App />);
-  } catch {
-    root.render(<main role="alert" style={{padding:24}}>Encrypted workspace could not be opened. Close this window and return to the secure workspace dashboard.</main>);
+  } catch (error) {
+    root.render(<main role="alert" className="p-6 text-red-200">Encrypted workspace could not be displayed. No case data was changed. Close this window and return to the secure dashboard. Diagnostic: {safeCandidateViewError(error)}</main>);
   }
 }
 start();

@@ -276,3 +276,16 @@ candidate, browser data or source backup. The recovered copy is a recovery
 test, not a second editable workspace. This stage does not yet enable real
 writes, capture, or production cutover. Windows reopen/recovery and reboot
 acceptance are required; folder separation alone is not off-device backup.
+
+### 09B reader display follow-up
+
+Native real-candidate unlock and counts passed on Windows; the case renderer
+reported a load error. A frozen multi-case snapshot reproduces the existing
+in-place sort failure. Reuse the initial verified read-only snapshot for the
+session, return fresh mutable JSON copies to the UI, and validate/normalize
+each case on a disposable copy before mounting. No case is silently dropped,
+no normalized data is written to the candidate, and no new native write API
+is exposed. If the view still cannot be prepared, show a fixed diagnostic
+code and (where relevant) case ordinal only, never raw exception text, case
+contents or credentials. The exact Windows failure cause is not confirmed
+until the updated reader is tested with the same workspace.

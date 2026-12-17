@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cloneSnapshot, prepareCandidateView, safeCandidateViewError } from "./candidateViewData.js";
+import { initializeDesktopSnapshot, readPilotWorkspace, readDiagnosticImages, setDesktopReadOnly, savePilotManagement, savePilotRecord } from "./runtime.js";
+import { normalizeStoredCase } from "../../../../src/domain/caseNormalization.js";
+const freeze = value => {
+  if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); }
+  return value;
+};
+function fixture() {
+  return {syntheticOnly:false,readOnly:true, cases:Array.from({length:10},(_,i)=>({
+    id:"test-case-"+i,name:"Generated case "+i,revision:i+1,folderId:i%2?"folder":"",createdAt:"2026-01-01",
+    incidents:[{id:"incident-"+i,title:"Generated incident",date:"2026-01-01"}],
+    tasks:[{id:"retired-"+i,title:"Generated retired task"}], evidence:[], documents:[], ledger:[], strategy:[], parties:[],issues:[],
+  })),workspace:{folders:[{id:"folder",name:"Generated folder"}],quickCaptures:[],sequenceGroupMeta:{},selectedCaseId:null,activeTab:"overview"},images:[{id:"original"}]};
+}
+test("frozen native result reproduces the multi-case in-place sort failure; independent mutable views load every case without writes",async()=>{
+  const original=freeze(fixture()), before=JSON.stringify(original);
+  assert.throws(()=>original.cases.sort((a,b)=>b.revision-a.revision),TypeError);
+  const old=globalThis.proveitFullApp;
+  let calls=0;
+  globalThis.proveitFullApp={snapshot:async()=>{calls++;throw Error("Read-only session must not resend snapshot.");}};
+  try {
+    initializeDesktopSnapshot(original);
+    const view=await readPilotWorkspace();
+    assert.equal(view.cases.length,10);
+    const records=view.cases.sort((a,b)=>b.revision-a.revision).map(item=>normalizeStoredCase(item));
+    assert.equal(records[0].revision,10);
+    assert.equal(records.reduce((n,item)=>n+item.incidents.length+item.tasks.length,0),20);
+    assert.deepEqual((await readPilotWorkspace()).cases.map(c=>c.id),original.cases.map(c=>c.id));
+    assert.deepEqual(await readDiagnosticImages(),original.images);
+    await assert.rejects(savePilotRecord({}),/Read-only/);
+    await assert.rejects(savePilotManagement("createCase",{}),/Read-only/);
+    assert.equal(calls,0);
+    assert.equal(JSON.stringify(original),before);
+  } finally {setDesktopReadOnly(false);globalThis.proveitFullApp=old;}
+});
+test("unsupported stored case is reported with fixed stage and ordinal, never skipped or mutated",()=>{
+  const original=fixture();
+  original.cases[2].name=""; const before=JSON.stringify(original);
+  assert.throws(()=>prepareCandidateView(original),error=>safeCandidateViewError(error)==="VIEW_CASE_SHAPE-3");
+  assert.equal(JSON.stringify(original),before);
+  original.cases[2].name="Generated case";
+  original.cases[2].category={private:"GENERATED PRIVATE VALUE"};
+  assert.throws(()=>prepareCandidateView(original),error=>safeCandidateViewError(error)==="VIEW_CASE_NORMALIZATION-3");
+  assert.equal(safeCandidateViewError({code:"UNTRUSTED",message:"GENERATED PRIVATE VALUE"}),"VIEW_OPEN");
+  assert.equal(cloneSnapshot(freeze(fixture())).cases.length,10);
+});

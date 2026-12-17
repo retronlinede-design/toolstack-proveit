@@ -8,6 +8,7 @@ import { buildFullBackupAllPayload } from "../../../src/backup/fullBackup.js";
 import { inspectMigrationFile } from "./migrationCheck.mjs";
 import { CASE_URL,configureCaseSession } from "./caseViewSecurity.mjs";
 import { CANDIDATE_VIEW_PREFIX,installCandidateHandlers } from "./fullAppSecurity.mjs";
+import { prepareCandidateView } from "./full-app/candidateViewData.js";
 let api,migration,provider,primitives,controllerModule;
 try{api=await import("./candidateReader.mjs");migration=await import("./migrationCandidate.mjs");provider=await import("./migrationVaultProvider.mjs");primitives=await import("../securityPrimitives.mjs");controllerModule=await import("./controller.mjs");}
 catch(error){if(error.code!=="ERR_MODULE_NOT_FOUND"||!/age-encryption|better-sqlite3-multiple-ciphers/.test(error.message))throw error;}
@@ -42,6 +43,7 @@ test("candidate closes and reopens read-only; separate generation recovers after
     assert.equal(opened.summary.caseCount,1);assert.equal(opened.summary.missingReferences,1);
     const snap=await reader.view("snapshot");
     assert.equal(snap.syntheticOnly,false);assert.equal(snap.readOnly,true);assert.equal(snap.cases[0].revision,8);
+    assert.deepEqual(prepareCandidateView(snap).cases,snap.cases);
     assert.deepEqual(snap.images.map(x=>x.id).sort(),["pdf","png"]);
     assert.equal((await reader.view("original","png")).image.dataUrl,png);
     const unsupported=(await reader.view("original","pdf")).image;
