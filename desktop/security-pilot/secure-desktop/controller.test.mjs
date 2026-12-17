@@ -233,3 +233,41 @@ test("welcome-only native backup check copies sanitized counts; no vault or rend
     await expectCode(controller.execute("copyMigrationCheck"),"NO_MIGRATION_CHECK");
   }finally{await controller.close();if(vaultRoot)rmSync(vaultRoot,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
 });
+
+test("candidate migration remains separate from synthetic controls and exposes the recovery key only once",{skip:!api},async()=>{
+  const {mkdtempSync,mkdirSync,writeFileSync}=await import("node:fs");
+  const {homedir}=await import("node:os");
+  const {buildFullBackupAllPayload}=await import("../../../src/backup/fullBackup.js");
+  const root=mkdtempSync(join(homedir(),"proveit-migration-controller-generated-"));
+  const w=join(root,"workspace"),b=join(root,"backup"),source=join(root,"PRIVATE-SOURCE.json");
+  mkdirSync(w);mkdirSync(b);
+  writeFileSync(source,JSON.stringify(await buildFullBackupAllPayload({cases:[{id:"private-case-id",name:"PRIVATE-CASE-NAME",revision:2}]},{})));
+  let approved=false,copied;
+  const controller=api.createSecureDesktopController({chooseBrowserBackup:async()=>source,confirmMigration:async()=>approved,
+    chooseDestination:async purpose=>purpose==="migration-workspace"?w:b,copyToClipboard:text=>{copied=text;}});
+  try {
+    await expectCode(controller.execute("prepareMigration",TEST_PASSWORD),"NO_MIGRATION_CHECK");
+    await controller.execute("inspectBrowserBackup");
+    assert.equal((await controller.execute("prepareMigration",TEST_PASSWORD)).migrationPrepared,undefined);
+    assert.deepEqual(readdirSync(w),[]);assert.deepEqual(readdirSync(b),[]);
+    approved=true;
+    const prepared=await controller.execute("prepareMigration",TEST_PASSWORD);
+    assert.equal(prepared.migrationPrepared,true);assert.match(prepared.migrationRecoveryKey,/^AGE-SECRET-KEY-1/);
+    const status=await controller.execute("status");
+    assert.equal(status.migrationRecoveryKey,undefined);assert.equal(status.migrationPrepared,true);
+    await expectCode(controller.execute("create",TEST_PASSWORD),"MIGRATION_PENDING");
+    await expectCode(controller.execute("inspectBrowserBackup"),"MIGRATION_PENDING");
+    await controller.execute("cancelMigration");assert.deepEqual(readdirSync(w),[]);
+    await controller.execute("prepareMigration",TEST_PASSWORD);
+    const done=await controller.execute("finishMigration");
+    assert.equal(done.state,"welcome");assert.equal(done.migrationPrepared,undefined);
+    assert.equal(done.migrationResult.result.imported,true);assert.equal(done.migrationResult.result.caseCount,1);
+    assert.equal(done.migrationResult.result.backup.logicalMatch,true);
+    assert.equal(done.migrationRecoveryKey,undefined);
+    await controller.execute("copyMigrationResult");
+    assert.deepEqual(JSON.parse(copied),done.migrationResult.result);
+    assert.doesNotMatch(copied,/PRIVATE-CASE-NAME|private-case-id|PRIVATE-SOURCE|AGE-SECRET|throwaway-06a|workspacePath|backupPath/);
+    await expectCode(controller.execute("finishMigration"),"NO_MIGRATION_CHECK");
+    assert.equal(readdirSync(w).length,1);assert.equal(readdirSync(b).length,1);
+  }finally{await controller.close();rmSync(root,{recursive:true,force:true});}
+});

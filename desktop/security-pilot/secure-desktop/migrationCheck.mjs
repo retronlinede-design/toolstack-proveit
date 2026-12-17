@@ -79,28 +79,33 @@ export async function inspectMigrationPayload(payload) {
 
 // Native file selection only. Read a bounded size from an open read-only
 // descriptor, check that it hasn't grown/changed, and do not write anywhere.
-export async function inspectMigrationFile(path) {
+export async function loadMigrationSource(path) {
   let handle;
   try {
     handle = await open(path,"r");
     const before = await handle.stat();
-    if (!before.isFile() || before.size <= 0 || before.size > MAX_BACKUP_BYTES) return blocked("FILE_SIZE_OR_TYPE");
+    if (!before.isFile() || before.size <= 0 || before.size > MAX_BACKUP_BYTES) return {report:blocked("FILE_SIZE_OR_TYPE")};
     const bytes = Buffer.allocUnsafe(before.size);
     let offset = 0;
     while (offset < bytes.length) {
       const {bytesRead} = await handle.read(bytes,offset,Math.min(4*1024*1024,bytes.length-offset),offset);
-      if (!bytesRead) return blocked("FILE_CHANGED");
+      if (!bytesRead) return {report:blocked("FILE_CHANGED")};
       offset += bytesRead;
     }
     const tail = await handle.read(Buffer.alloc(1),0,1,offset);
     const after = await handle.stat();
-    if (tail.bytesRead || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) return blocked("FILE_CHANGED");
+    if (tail.bytesRead || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) return {report:blocked("FILE_CHANGED")};
     const fileSha256 = createHash("sha256").update(bytes).digest("hex");
     let payload;
     try { payload = JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
-    catch { return blocked("INVALID_JSON"); }
+    catch { return {report:blocked("INVALID_JSON")}; }
     const result = await inspectMigrationPayload(payload);
-    return {...result, fileBytes:before.size, fileSha256};
-  } catch { return blocked("FILE_READ_FAILED"); }
+    return {report:{...result, fileBytes:before.size, fileSha256},payload:result.outcome==="blocked"?undefined:payload};
+  } catch { return {report:blocked("FILE_READ_FAILED")}; }
   finally { await handle?.close().catch(()=>{}); }
+}
+
+// Only this projection is exposed by the welcome-screen preflight.
+export async function inspectMigrationFile(path) {
+  return (await loadMigrationSource(path)).report;
 }

@@ -18,7 +18,7 @@ export function createSyntheticVaultAdapter(provider) {
   const APPLICATION_ID = provider.applicationId
   const SCHEMA_VERSION = 1;
   const ROOT_PREFIX = provider.rootPrefix;
-  const MARKER = ".synthetic-vault";
+  const MARKER = provider.markerFile || ".synthetic-vault";
   const markerText = provider.markerText;
   const emptyWorkspace = () => ({
     folders: [], quickCaptures: [], sequenceGroupMeta: {}, legacyEvidence: [],
@@ -300,7 +300,7 @@ export function createSyntheticVaultAdapter(provider) {
       const scan = assertMissingExceptions(db);
       const cases = readCases(db);
       return {
-        verified: true, encrypted: provider.encrypted, syntheticOnly: true, schemaVersion: SCHEMA_VERSION,
+        verified: true, encrypted: provider.encrypted, syntheticOnly: provider.syntheticOnly !== false, schemaVersion: SCHEMA_VERSION,
         caseCount: cases.length, recordCounts: recordCounts(cases),
         folderCount: state.folders.length, quickCaptureCount: state.quickCaptures.length,
         legacyEvidenceCount: state.legacyEvidence.length, workspaceRevision: state.revision,
@@ -515,7 +515,7 @@ export function createSyntheticVaultAdapter(provider) {
           dbName: provider.dbName, dbVersion: SCHEMA_VERSION, observedAt: new Date().toISOString(), origin: "local-desktop-pilot",
           recordCounts: { cases: count(db, "cases"), evidence: readState(db).legacyEvidence.length, images: count(db, "images") },
           attachmentInventory: inventory(db).summary,
-          vault: { syntheticOnly: true, encrypted: provider.encrypted, uniqueBlobs: count(db, "blobs"), workspaceRevision: readState(db).revision },
+          vault: { syntheticOnly: provider.syntheticOnly !== false, encrypted: provider.encrypted, uniqueBlobs: count(db, "blobs"), workspaceRevision: readState(db).revision },
         }));
       },
     });

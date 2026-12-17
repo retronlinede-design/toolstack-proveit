@@ -10,12 +10,27 @@
 <body>
   <header><span class="brand">Prove<span>It</span></span><span class="header-title">Secure Workspace</span><span id="state" class="state">Starting…</span></header>
   <main>
-    <aside class="notice"><strong>Synthetic test only.</strong> Use a throwaway password. Do not enter real case data or existing passwords. Your browser cases are not connected. Only the read-only backup check below may inspect an existing full backup; it does not import it.</aside>
+    <aside class="notice"><strong>Synthetic test only outside the migration card.</strong> Use throwaway credentials for generated test workspaces. Your browser cases are not connected. Use a new strong passphrase for an actual migration candidate. Only the migration card below handles existing full backups: inspection is read-only; explicit migration creates a new, distinct encrypted candidate and backup. It does not open real cases in the synthetic test app.</aside>
     <section id="welcome" hidden>
       <div class="intro"><h1>Welcome to your secure workspace</h1><p>Create a generated workspace or reopen a test vault from this pilot.</p></div>
       <article class="card"><h2>Check browser backup for migration</h2><p>Select your latest full-app JSON backup. This checks it locally without importing cases, uploading data or changing the backup.</p>
         <div class="row"><button data-action="inspectBrowserBackup">Check saved backup</button><button data-action="copyMigrationCheck" disabled>Copy backup check result</button></div>
         <p id="migrationStatus" aria-live="polite"></p><pre id="migrationResult" hidden></pre>
+        <form id="migrationForm" hidden>
+          <h2>Create a separate encrypted migration candidate</h2><p>Choose a new strong, unique passphrase and keep it securely. This creates a new vault, not an editable production workspace.</p>
+          <label for="migrationPassword">New workspace passphrase</label><input id="migrationPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required>
+          <label for="migrationConfirm">Confirm passphrase</label><input id="migrationConfirm" type="password" minlength="12" maxlength="160" autocomplete="off" required>
+          <button type="submit" class="primary">Review migration and choose folders</button>
+        </form>
+        <div id="migrationKeyPanel" hidden><h2>Save your new recovery key</h2><p>Save this key separately from the vault. Do not paste it in chat. No real data is imported until you confirm.</p>
+          <textarea id="migrationKey" readonly rows="3" spellcheck="false" aria-label="New workspace recovery key"></textarea>
+          <label class="check"><input id="migrationKeySaved" type="checkbox"> I saved the recovery key securely.</label>
+          <div class="row"><button data-action="finishMigration" class="primary" disabled>Create encrypted workspace and backup</button><button data-action="cancelMigration">Cancel migration</button></div>
+        </div>
+        <div id="migrationComplete" hidden><h2>Encrypted candidate verified</h2><p>Keep both folders and the original source backup. Do not delete the browser version.</p>
+          <p>Workspace:</p><p id="candidatePath" class="path"></p><p>Separate backup:</p><p id="candidateBackupPath" class="path"></p>
+          <button data-action="copyMigrationResult">Copy migration result</button>
+        </div>
       </article>
       <div class="two">
         <article class="card"><h2>Create a test workspace</h2><p>Set a new test passphrase. A separate recovery key will be generated.</p>

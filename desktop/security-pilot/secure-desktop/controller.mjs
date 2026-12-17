@@ -9,6 +9,7 @@ import { DB, PASSWORD, RECOVERY, READY, writeExclusive, createBundle, restoreChe
 
 import { READY_FORMAT, openPaths, checkDirectory, selectDestination, recoverDurableWorkspace } from "./durableWorkspace.mjs";
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
+import { prepareCandidateMigration, migrateCandidate } from "./migrationCandidate.mjs";
 import { inspectMigrationFile } from "./migrationCheck.mjs";
 import { readGeneratedCases } from "./generatedWorkspace.mjs";
 import { createAttachmentDraft, verifyGeneratedOriginal } from "./generatedAttachments.mjs";
@@ -18,7 +19,7 @@ const MAX_INCIDENTS = 20;
 export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
   unlockPassword: 1, unlockRecovery: 1, lock: 0, saveSample: 0, checkpoint: 0,
   verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0,
-  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0 });
+  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0, prepareMigration:1, finishMigration:0, cancelMigration:0, copyMigrationResult:0 });
 export class PilotError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
@@ -39,16 +40,19 @@ function checkpointCandidates(paths) {
     .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
     .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
 }
-export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
+export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, confirmMigration = async () => false, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
   const draft = createAttachmentDraft(chooseTestFiles);
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
-  let failedAttempts = 0, blockedUntil = 0, placementVerification = null, migrationCheck = null;
+  let failedAttempts = 0, blockedUntil = 0, placementVerification = null, migrationCheck = null, migrationSourcePath = null, migrationPlan = null, migrationResult = null;
 
   async function status(message = "") {
     const base = { syntheticOnly: true, state: vault ? (recoveryPending ? "recovery" : "unlocked") : paths ? "locked" : "welcome",
       workspace: paths ? basename(paths.root) : null, workspacePath:paths?.root ?? null, placement:paths?.placement ?? null, message };
     // Locked status may never expose record counts, metadata, originals or keys.
-    if (!vault || recoveryPending) return !paths && migrationCheck ? {...base,migrationCheck} : base;
+    if (!vault || recoveryPending) return !paths ? {...base,
+      ...(migrationCheck?{migrationCheck}:{}),...(migrationPlan?{migrationPrepared:true}:{}),
+      ...(migrationResult?{migrationResult}:{}),
+    } : base;
     const info = vault.verify();
     const cases=await readGeneratedCases(vault);
     const folders=vault.readWorkspace().folders;
@@ -108,7 +112,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
   }
   async function recoverPortable(credentials) {
     requireState(!vault,"LOCK_FIRST");
-    migrationCheck = null;
+    migrationCheck = null; migrationSourcePath=null; migrationResult=null;
     const selected=await chooseGeneration();
     if(!selected)return status("No backup selected.");
     const destination=await chooseDestination("recovery");
@@ -126,10 +130,11 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     status: () => status(),
     async inspectBrowserBackup() {
       requireState(!paths && !vault,"MIGRATION_WELCOME_ONLY");
-      migrationCheck = null;
+      migrationCheck = null; migrationSourcePath = null; migrationResult = null;
       const selected = await chooseBrowserBackup();
       if (!selected) return status("No backup selected.");
       migrationCheck = await inspectMigrationFile(selected);
+      if(migrationCheck.outcome!=="blocked")migrationSourcePath=selected;
       return status("Read-only backup check finished. Nothing imported or changed.");
     },
     async copyMigrationCheck() {
@@ -137,9 +142,35 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       copyToClipboard(JSON.stringify(migrationCheck,null,2));
       return status("Backup check summary copied. No case contents or paths included.");
     },
+    async prepareMigration(password) {
+      requireState(!paths&&!vault&&migrationSourcePath&&migrationCheck?.outcome!=="blocked"&&!migrationResult,"NO_MIGRATION_CHECK");
+      try {
+        migrationPlan=await prepareCandidateMigration({sourcePath:migrationSourcePath,sourceSha256:migrationCheck.fileSha256,password,confirm:confirmMigration,chooseDestination});
+        if(!migrationPlan)return status("Migration cancelled. No data was imported.");
+        return {...await status("Save the new recovery key securely before starting migration."),migrationRecoveryKey:migrationPlan.recoveryIdentity};
+      }catch{migrationPlan=null;throw new PilotError("MIGRATION_PREPARATION_FAILED");}
+    },
+    async cancelMigration() {
+      requireState(migrationPlan,"NO_MIGRATION_CHECK");
+      migrationPlan=null;return status("Migration cancelled. No data was imported.");
+    },
+    async finishMigration() {
+      requireState(!paths&&!vault&&migrationPlan,"NO_MIGRATION_CHECK");
+      const plan=migrationPlan;migrationPlan=null;
+      try{
+        migrationResult=await migrateCandidate(plan);
+        migrationSourcePath=null;
+        return status("New encrypted candidate and independent backup verified. No browser data was changed.");
+      }catch(error){throw new PilotError(error?.phase==="backup"?"MIGRATION_BACKUP_FAILED":error?.phase==="candidate"?"MIGRATION_CANDIDATE_FAILED":"MIGRATION_FAILED");}
+    },
+    async copyMigrationResult() {
+      requireState(!paths&&!vault&&migrationResult,"NO_MIGRATION_CHECK");
+      copyToClipboard(JSON.stringify(migrationResult.result,null,2));
+      return status("Migration verification summary copied. No credentials or local paths included.");
+    },
     async create(password) {
       requireState(!vault, "LOCK_FIRST");
-      migrationCheck = null;
+      migrationCheck = null; migrationSourcePath=null; migrationResult=null;
       const payload = { format: WORKSPACE_KEY_FORMAT, vaultId: randomUUID(), databaseKey: randomBytes(32).toString("hex") };
       const identity = await generateIdentity();
       const envelopes = await createKeyEnvelopes(payload, password, await identityToRecipient(identity), WORKSPACE_KEY_FORMAT);
@@ -169,7 +200,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     },
     async choose() {
       requireState(!vault, "LOCK_FIRST");
-      migrationCheck = null;
+      migrationCheck = null; migrationSourcePath=null; migrationResult=null;
       const selected = await chooseDirectory();
       if (!selected) return status("No workspace selected.");
       let candidate;
@@ -268,6 +299,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
   function execute(action, ...args) {
     if (closing || busy) return Promise.reject(new PilotError("BUSY"));
     try { validateArgs(action, args); } catch (error) { return Promise.reject(error); }
+    if(migrationPlan&&!["status","finishMigration","cancelMigration"].includes(action))return Promise.reject(new PilotError("MIGRATION_PENDING"));
     return serial(() => handlers[action](...args));
   }
   function caseView(action, ...args) {
@@ -285,5 +317,5 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       return executeFullAction(vault,draft,action,...args);
     });
   }
-  return Object.freeze({ execute, caseView, fullView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; lock(); } });
+  return Object.freeze({ execute, caseView, fullView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; migrationPlan=null; migrationSourcePath=null; lock(); } });
 }

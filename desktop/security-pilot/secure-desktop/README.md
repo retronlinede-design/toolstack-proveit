@@ -207,3 +207,47 @@ generated scale test uses 10 cases, 4 folders, 157 embedded references and
 `PROVEIT_MIGRATION_SCALE=1 node --test desktop/security-pilot/secure-desktop/migrationCheck.test.mjs`
 runs it on a Unix development host. Actual Windows acceptance and production
 migration, security and reboot tests remain separate gates.
+
+## 09A: one-way real-data migration candidate
+
+After the 08B local inspection, the migration card can create a **distinct,
+durable encrypted migration candidate**, not an editable production workspace.
+The generated-data workspace and its provider remain restricted to synthetic
+cases. The migration candidate has a separate directory prefix, marker, key
+envelope format and database application identity. Do not select candidate
+folders through the synthetic workspace opener.
+
+1. Check the same full-app backup again; the source SHA-256 binds migration to
+   the exact inspected file. Enter a new strong, unique workspace passphrase
+   locally. Do not share it. The native confirmation shows missing-reference
+   metadata locally, redacting locked record/file names, with opaque storage IDs.
+   Review the known missing attachment; do not approve unexpected gaps.
+2. Select two distinct permanent nonnested parent folders outside existing
+   vaults and temp storage. Prefer a local, nonsynced workspace folder and a
+   separate physical drive for backup. Folder separation does not prove drive
+   independence. Save the new recovery key securely before confirming.
+3. Migration rereads and verifies the exact approved file and missing reference
+   identities before writing. The source remains read-only. A new unique
+   directory is allocated; the existing core migrates into an empty encrypted
+   SQLite transaction, preserving case revisions, original record JSON,
+   relationships and retired Tasks. Missing references are retained with exact
+   accepted exceptions. Verify the source records, workspace state and all
+   original data URLs; close and reopen using the new password. Create a
+   separate encrypted backup and verify a separately opened copy using the
+   backup's own key envelopes. Publish the completion markers only after
+   verification. No existing workspace, source file or earlier backup is
+   replaced. An incomplete new directory must not be used. The result includes
+   local paths on screen only; Copy migration result omits paths, credentials,
+   all case/record IDs and contents.
+4. Keep both new encrypted folders and all original backups. The isolated
+   candidate is not yet a production application or a replacement for the
+   browser. Real candidate browsing, independently initiated recovery after
+   restart, normal save/edit and real-file capture, single-writer protection,
+   reboot/crash acceptance, installer and independent security review remain
+   separate work. Database encryption doesn't control OS paging/crash dumps,
+   unlocked process memory, or the pre-existing plaintext browser backup.
+
+The optional actual-scale generated candidate test (10 cases, 4 folders,
+157 available references, 81 originals, 1 known missing) is run on the
+engineering host with
+`PROVEIT_CANDIDATE_SCALE=1 node --test desktop/security-pilot/secure-desktop/migrationCandidate.test.mjs`.

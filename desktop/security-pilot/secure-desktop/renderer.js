@@ -10,11 +10,18 @@ function message(text, error = false) {
   document.querySelector(".result").dataset.busy = String(busy);
 }
 function clearCredentials() {
-  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential"]) $(id).value = "";
+  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm"]) $(id).value = "";
 }
 function syncControls() {
   document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
   document.querySelector('[data-action="copyMigrationCheck"]').disabled = busy || !model.migrationCheck;
+  if(model.migrationPrepared){
+    document.querySelectorAll("button,input,select").forEach(el=>{el.disabled=true;});
+    $("migrationKeySaved").disabled=busy;
+    document.querySelector('[data-action="cancelMigration"]').disabled=busy;
+    document.querySelector('[data-action="finishMigration"]').disabled=busy||!$("migrationKeySaved").checked||!$("migrationKey").value;
+    return;
+  }
   $("acknowledge").disabled = busy || !$("recoverySaved").checked || !$("recoveryKey").value;
   document.querySelector('[data-action="saveSample"]').disabled = busy || !model.canSave;
   for(const action of ["checkpoint","makeDurable","externalBackup"]) document.querySelector('[data-action="'+action+'"]').disabled = busy || !model.caseCount || model.missingReferences !== 0;
@@ -24,14 +31,21 @@ function syncControls() {
 }
 function render(result) {
   // Never retain the one-time recovery key in model; only the visible readonly field.
-  const { recoveryKey, ...safeModel } = result;
+  const { recoveryKey, migrationRecoveryKey, ...safeModel } = result;
   model = safeModel;
   const state = model.state;
   const check = state === "welcome" ? model.migrationCheck : null;
-  $("migrationStatus").textContent = !check ? "" : check.outcome === "checks-passed" ? "Read-only checks passed. Migration is not yet enabled." :
-    check.outcome === "review-required" ? "Backup verified, but existing gaps require review before migration." : "Check blocked. No data was imported.";
+  $("migrationStatus").textContent = model.migrationResult ? "New encrypted candidate and separate backup verified." : !check ? "" : check.outcome === "checks-passed" ? "Read-only checks passed. You may prepare a new encrypted candidate." :
+    check.outcome === "review-required" ? "Backup verified; review and approve the existing missing references before migration." : "Check blocked. No data was imported.";
   $("migrationResult").hidden = !check;
-  $("migrationResult").textContent = check ? JSON.stringify(check,null,2) : "";
+  $("migrationResult").textContent = model.migrationResult ? JSON.stringify(model.migrationResult.result,null,2) : check ? JSON.stringify(check,null,2) : "";
+  $("migrationForm").hidden = !check || check.outcome === "blocked" || check.unversionedCases>0 || !!model.migrationPrepared || !!model.migrationResult;
+  $("migrationKeyPanel").hidden=!model.migrationPrepared;
+  if(migrationRecoveryKey){$("migrationKey").value=migrationRecoveryKey;$("migrationKeySaved").checked=false;}
+  if(!model.migrationPrepared){$("migrationKey").value="";$("migrationKeySaved").checked=false;}
+  $("migrationComplete").hidden=!model.migrationResult;
+  $("candidatePath").textContent=model.migrationResult?.workspacePath||"";
+  $("candidateBackupPath").textContent=model.migrationResult?.backupPath||"";
   for (const section of sections) $(section).hidden = section !== state;
   $("state").textContent = stateLabels[state];
   $("state").dataset.state = state;
@@ -77,6 +91,8 @@ function unavailable() {
   $("migrationStatus").textContent = "";
   $("migrationResult").textContent = "";
   $("migrationResult").hidden = true;
+  $("migrationKey").value="";$("migrationKeySaved").checked=false;
+  $("candidatePath").textContent="";$("candidateBackupPath").textContent="";
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
   for (const name of ["workspaceName","workspacePlacement","backupPath","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";
@@ -107,6 +123,13 @@ async function run(action, credential) {
     message("Desktop session unavailable. Close and reopen the pilot.", true);
   } finally { busy = false; credential = undefined; syncControls(); document.querySelector(".result").dataset.busy = "false"; }
 }
+$("migrationForm").addEventListener("submit",event=>{
+  event.preventDefault();
+  const pass=$("migrationPassword").value;
+  if(pass!== $("migrationConfirm").value){message("Passphrases do not match.",true);return;}
+  clearCredentials();run("prepareMigration",pass);
+});
+$("migrationKeySaved").addEventListener("change",syncControls);
 $("createForm").addEventListener("submit", event => {
   event.preventDefault();
   const password = $("createPassword").value;
@@ -146,6 +169,7 @@ $("showCreate").addEventListener("click", () => {
 });
 $("recoverySaved").addEventListener("change", syncControls);
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", () => {
+  if(button.dataset.action==="finishMigration")$("migrationKey").value="";
   if (button.dataset.action === "acknowledge") $("recoveryKey").value = "";
   run(button.dataset.action);
 });

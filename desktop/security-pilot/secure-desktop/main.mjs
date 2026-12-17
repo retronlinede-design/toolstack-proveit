@@ -83,9 +83,17 @@ async function start() {
       return result.canceled ? [] : result.filePaths;
     },
     chooseDestination: async purpose => {
-      const title=purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
+      const title=purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
       const result=await dialog.showOpenDialog(window,{title,defaultPath:app.getPath("documents"),properties:["openDirectory","createDirectory"],buttonLabel:"Select folder"});
       return result.canceled?null:result.filePaths[0];
+    },
+    confirmMigration: async ({report,missing}) => {
+      const details=missing.length?missing.map(row=>row.collection+": "+row.fileName+" — "+row.recordTitle+(row.imageId?" (storage ID: "+row.imageId+")":"")).join("\n"):"No missing stored originals.";
+      const result=await dialog.showMessageBox(window,{type:"warning",title:"Confirm local encrypted migration",
+        message:"Create a NEW encrypted migration candidate?",
+        detail:report.caseCount+" cases, "+report.attachments.uniquePayloads+" verified originals. Missing references: "+report.attachments.missing+".\n\n"+details+"\n\nMissing bytes cannot be reconstructed; the record and missing reference will be retained. No existing workspace or source backup will be replaced. The candidate is not yet a production editing workspace.",
+        buttons:["Cancel","Approve exact backup and missing references"],defaultId:0,cancelId:0,noLink:true});
+      return result.response===1;
     },
     chooseBrowserBackup: async () => {
       const result = await dialog.showOpenDialog(window,{title:"Check a saved ProveIt full backup (read only)",defaultPath:app.getPath("downloads"),properties:["openFile"],filters:[{name:"ProveIt JSON backup",extensions:["json"]}]});
