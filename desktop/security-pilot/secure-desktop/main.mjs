@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { trustedPilotSender } from "../../pilot/security.mjs";
 import { CASE_URL, caseAssets, configureCaseSession, installCaseHandlers, caseError } from "./caseViewSecurity.mjs";
-import { installFullHandlers } from "./fullAppSecurity.mjs";
+import { installFullHandlers, installCandidateHandlers } from "./fullAppSecurity.mjs";
 import { createSecureDesktopController } from "./controller.mjs";
 import { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, installSecureHandlers, restrictPilotContents, restrictPilotSession } from "./security.mjs";
 
@@ -20,31 +20,34 @@ app.setName("ProveIt Secure Workspace — Synthetic Pilot");
 let window, viewer, controller, removeHandlers, removeCaseHandlers, caseActive = false, stopping = false, stopped = false;
 const OPEN_CASE = "proveit-secure-pilot:openCaseView";
 const OPEN_FULL = "proveit-secure-pilot:openFullApp";
+const OPEN_CANDIDATE = "proveit-secure-pilot:openCandidateApp";
 const viewSessions = new Map();
-async function openCaseView(event, full, ...args) {
+async function openCaseView(event, full, candidate, ...args) {
   if (!trustedPilotSender(event, window.webContents) || args.length || caseActive || stopping) return { error: "Rejected case request." };
   caseActive = true;
   try {
     // Check build before changing the test vault.
     const folder = full ? "full-app" : "case-view";
-    let viewSession = viewSessions.get(folder);
+    const sessionName=candidate?"candidate-full-app":folder;
+    let viewSession = viewSessions.get(sessionName);
     if (!viewSession) {
       const assets = caseAssets(fileURLToPath(new URL(folder + "/dist/", import.meta.url)));
-      viewSession = session.fromPartition("proveit-generated-" + folder, { cache: false });
-      configureCaseSession(viewSession, assets, {generatedImages:full});
-      viewSessions.set(folder,viewSession);
+      viewSession = session.fromPartition("proveit-"+sessionName, { cache: false });
+      configureCaseSession(viewSession, assets, {generatedImages:full&&!candidate,candidateImages:candidate});
+      viewSessions.set(sessionName,viewSession);
     }
-    if (full) await controller.fullView("prepare");
+    if(candidate)await controller.candidateView("snapshot");
+    else if (full) await controller.fullView("prepare");
     else await controller.caseView("prepare");
     if (stopping || window.isDestroyed()) throw new Error("Session closing.");
-    viewer = new BrowserWindow({ parent: window, modal: true, title: "ProveIt · Generated case file", width: 1200, height: 850,
+    viewer = new BrowserWindow({ parent: window, modal: true, title: candidate?"ProveIt · Encrypted workspace — Read only":"ProveIt · Generated case file", width: 1200, height: 850,
       minWidth: 720, minHeight: 600, backgroundColor: "#07111f", show: false,
-      webPreferences: { session: viewSession, preload: fileURLToPath(new URL(folder + "/preload.cjs", import.meta.url)),
+      webPreferences: { session: viewSession, preload: fileURLToPath(new URL(folder + (candidate?"/candidate-preload.cjs":"/preload.cjs"), import.meta.url)),
         sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
         webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, devTools: false, navigateOnDragDrop: false, spellcheck: false } });
     viewer.removeMenu();
     restrictPilotContents(viewer.webContents);
-    removeCaseHandlers = full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
+    removeCaseHandlers = candidate?installCandidateHandlers(ipcMain,viewer.webContents,controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
     const closed = new Promise(resolve => viewer.once("closed", resolve));
     let loaded = false;
     viewer.webContents.on("did-finish-load", () => { if (loaded) app.quit(); loaded = true; });
@@ -54,9 +57,10 @@ async function openCaseView(event, full, ...args) {
     await closed;
     await controller.waitForIdle();
     if (stopping) return { error: "Workspace closing." };
+    if(candidate)return await controller.execute("lockCandidate");
     if (full) await controller.fullView("discard");
     return await controller.execute("status");
-  } catch (error) { return caseError(error); }
+  } catch (error) { return candidate ? {error:"Could not open the read-only encrypted workspace. Return to the dashboard and unlock again.",code:"CANDIDATE_OPEN_FAILED"} : caseError(error); }
   finally {
     removeCaseHandlers?.(); removeCaseHandlers = undefined;
     if (viewer && !viewer.isDestroyed()) viewer.destroy();
@@ -83,7 +87,7 @@ async function start() {
       return result.canceled ? [] : result.filePaths;
     },
     chooseDestination: async purpose => {
-      const title=purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
+      const title=purpose==="migration-recovery"?"Choose a new permanent folder for the recovered encrypted candidate":purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
       const result=await dialog.showOpenDialog(window,{title,defaultPath:app.getPath("documents"),properties:["openDirectory","createDirectory"],buttonLabel:"Select folder"});
       return result.canceled?null:result.filePaths[0];
     },
@@ -94,6 +98,14 @@ async function start() {
         detail:report.caseCount+" cases, "+report.attachments.uniquePayloads+" verified originals. Missing references: "+report.attachments.missing+".\n\n"+details+"\n\nMissing bytes cannot be reconstructed; the record and missing reference will be retained. No existing workspace or source backup will be replaced. The candidate is not yet a production editing workspace.",
         buttons:["Cancel","Approve exact backup and missing references"],defaultId:0,cancelId:0,noLink:true});
       return result.response===1;
+    },
+    chooseCandidate:async()=>{
+      const result=await dialog.showOpenDialog(window,{title:"Select the exact encrypted candidate folder",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select encrypted workspace"});
+      return result.canceled?null:result.filePaths[0];
+    },
+    chooseCandidateBackup:async()=>{
+      const result=await dialog.showOpenDialog(window,{title:"Select the exact encrypted migration backup folder",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select encrypted backup"});
+      return result.canceled?null:result.filePaths[0];
     },
     chooseBrowserBackup: async () => {
       const result = await dialog.showOpenDialog(window,{title:"Check a saved ProveIt full backup (read only)",defaultPath:app.getPath("downloads"),properties:["openFile"],filters:[{name:"ProveIt JSON backup",extensions:["json"]}]});
@@ -119,8 +131,9 @@ async function start() {
   window.removeMenu();
   restrictPilotContents(window.webContents);
   removeHandlers = installSecureHandlers(ipcMain, window.webContents, controller, () => !caseActive);
-  ipcMain.handle(OPEN_CASE, (event,...args)=>openCaseView(event,false,...args));
-  ipcMain.handle(OPEN_FULL, (event,...args)=>openCaseView(event,true,...args));
+  ipcMain.handle(OPEN_CASE, (event,...args)=>openCaseView(event,false,false,...args));
+  ipcMain.handle(OPEN_FULL, (event,...args)=>openCaseView(event,true,false,...args));
+  ipcMain.handle(OPEN_CANDIDATE,(event,...args)=>openCaseView(event,true,true,...args));
   // Close the decrypted session if the renderer terminates or reloads. Quit
   // rather than leave a background unlocked vault. Initial navigation excluded.
   window.webContents.on("render-process-gone", () => app.quit());
@@ -138,6 +151,7 @@ app.on("before-quit", event => {
   removeHandlers?.();
   ipcMain.removeHandler(OPEN_CASE);
   ipcMain.removeHandler(OPEN_FULL);
+  ipcMain.removeHandler(OPEN_CANDIDATE);
   removeCaseHandlers?.();
   if (viewer && !viewer.isDestroyed()) viewer.destroy();
   (controller?.close() || Promise.resolve()).catch(() => { process.exitCode = 1; }).finally(() => { stopped = true; app.quit(); });

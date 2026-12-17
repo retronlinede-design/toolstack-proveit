@@ -1,4 +1,4 @@
-import { desktopPilot } from "../platform/runtime.js";
+import { desktopPilot, desktopReadOnly } from "../platform/runtime.js";
 import { X, Download, FileText } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import {
@@ -13,6 +13,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
     const imageId = file.storage?.imageId;
     const cached = imageId ? imageCache[imageId] : null;
 
+    if (desktopReadOnly) return cached?.verified===true ? cached.dataUrl||null : null;
     if (cached?.dataUrl) return cached.dataUrl;
     if (file.dataUrl) return file.dataUrl;
     if (file.backupDataUrl) return file.backupDataUrl;
@@ -72,7 +73,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
               </div>
               <div>
                 <h3 className="text-xl font-bold text-neutral-800">{name}</h3>
-                <p className="text-sm text-neutral-500">{desktopPilot && original?.verified ? "Original stored intact. Full document preview is not enabled in this test." : "Preview not available for this file type"}</p>
+                <p className="text-sm text-neutral-500">{desktopPilot && original?.verified ? "Original stored intact. Full document preview is not enabled in this session." : "Preview not available for this file type"}</p>
               </div>
             </div>
           ) : null}

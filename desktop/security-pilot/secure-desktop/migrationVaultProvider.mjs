@@ -43,5 +43,6 @@ export function createCandidateAdapter(payload,workspaceRoot) {
     create(path){assert(!existsSync(path),"Refusing to overwrite a candidate.");return adapter.openSyntheticVault(path,{mode});},
     open(path){return adapter.openSyntheticVault(path,{mode,mustExist:true});},
     verify(path){return adapter.verifySyntheticVault(path,{mode});},
+    openReadOnly(path){return adapter.openReadOnlyVault(path,{mode});},
   });
 }

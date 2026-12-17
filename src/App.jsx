@@ -1,4 +1,4 @@
-import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, readPilotWorkspace, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
+import { localStorage, sessionStorage, desktopPilot, desktopReadOnly, readDiagnosticImages, readPilotWorkspace, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
 import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
@@ -1709,6 +1709,7 @@ export default function ProveItApp() {
 
 
   const openLedgerModal = (preset = {}, ledgerId = null) => {
+    if (desktopReadOnly && !ledgerId) { showAppNotice("warning", "Read-only encrypted workspace."); return; }
     const existingGroups = Array.from(new Set((selectedCase?.ledger || [])
       .map(item => item.batchLabel)
       .filter(label => label && label.trim() !== "")));
@@ -1776,6 +1777,7 @@ export default function ProveItApp() {
   };
 
   async function saveTrackingRecordTable(documentId, tableText) {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCaseId || !documentId) return false;
 
     const currentCase = cases.find((caseItem) => caseItem.id === selectedCaseId);
@@ -1842,6 +1844,7 @@ export default function ProveItApp() {
   }
 
   async function saveParty(partyInput, editingPartyId = null) {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCaseId || !partyInput) return false;
 
     const targetCase = cases.find(c => c.id === selectedCaseId);
@@ -1892,6 +1895,7 @@ export default function ProveItApp() {
   }
 
   const openDocumentModal = (preset = {}, documentId = null, mode = "document", options = {}) => {
+    if (desktopReadOnly && !documentId) { showAppNotice("warning", "Read-only encrypted workspace."); return; }
     const nextForm = {
       ...EMPTY_DOCUMENT_FORM,
       ...preset,
@@ -2035,6 +2039,7 @@ export default function ProveItApp() {
   };
 
   const saveDocumentEntry = async () => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCaseId || !documentForm.title.trim()) return;
 
     const currentCase = cases.find(c => c.id === selectedCaseId);
@@ -2130,6 +2135,7 @@ export default function ProveItApp() {
   };
 
   const saveLedgerEntry = async () => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCaseId || !ledgerForm.label.trim()) return;
 
     if (ledgerForm.category && ledgerForm.batchLabel) {
@@ -2496,6 +2502,7 @@ export default function ProveItApp() {
     : undefined;
 
   const createFolder = async () => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     const name = folderNameInput.trim();
     if (!name) return;
     if (desktopPilot) {
@@ -2521,6 +2528,7 @@ export default function ProveItApp() {
   };
 
   const updateFolder = async (folderId, patch = {}) => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (desktopPilot) {
       const current = caseFolders.find(f => f.id === folderId);
       if (!current) return;
@@ -3217,6 +3225,7 @@ export default function ProveItApp() {
   };
 
   const handleSaveCase = async () => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (desktopPilot) {
       try {
         const {case: saved} = await savePilotManagement("case", {
@@ -3330,6 +3339,7 @@ export default function ProveItApp() {
   };
 
   const openCreateCaseModal = () => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     setEditingCase(null);
     setForm({ name: "", category: "general", customCategory: "", notes: "", description: "" });
     setShowCreate(true);
@@ -3348,6 +3358,7 @@ export default function ProveItApp() {
   };
 
   const openRecordModal = (type, initialFormState = {}) => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (desktopPilot && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
     const initialLinkedEvidenceIds = Array.isArray(initialFormState.linkedEvidenceIds) ? initialFormState.linkedEvidenceIds : [];
     setRecordType(type);
@@ -3375,7 +3386,7 @@ export default function ProveItApp() {
   };
 
   const openEditRecordModal = (type, item, options = {}) => {
-    if (desktopPilot && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
+    if (desktopPilot && !desktopReadOnly && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
     const currentRecord = item?.id && Array.isArray(selectedCase?.[type])
       ? selectedCase[type].find((record) => record.id === item.id) || item
       : item;
@@ -3555,6 +3566,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const saveRecord = async (payload = recordForm) => {
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCase || !recordType || !payload.title.trim()) return;
     
     let updatedCase;
@@ -4318,7 +4330,7 @@ const handleRecordFiles = async (event) => {
             type="button"
             title={sidebarCollapsed ? "New Case" : undefined}
             aria-label="New Case"
-            disabled={desktopPilot && (loadingCases || caseLoadError)}
+            disabled={desktopReadOnly || (desktopPilot && (loadingCases || caseLoadError))}
             onClick={() => { openCreateCaseModal(); setMobileSidebarOpen(false); }}
             className="proveit-sidebar-new-case"
           >
@@ -4339,7 +4351,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        <strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.
+        {desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
       </section>}
       {appNotice ? (
         <div
@@ -4993,7 +5005,7 @@ const handleRecordFiles = async (event) => {
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[10px] text-neutral-400">{desktopPilot ? "Encrypted desktop • Synthetic test • Offline" : "Secure • Browser Only • Offline First"}</p>
+              <p className="mt-1 text-[10px] text-neutral-400">{desktopReadOnly ? "Encrypted desktop • Read only • Offline" : desktopPilot ? "Encrypted desktop • Synthetic test • Offline" : "Secure • Browser Only • Offline First"}</p>
 
             </div>
           </div>

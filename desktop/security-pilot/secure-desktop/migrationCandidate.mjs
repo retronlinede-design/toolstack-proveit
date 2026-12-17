@@ -22,7 +22,7 @@ const missingKey=row=>JSON.stringify([row.caseId,row.recordType,row.recordId,row
 const sortedMissing=rows=>rows.map(missingKey).sort();
 const safeText=value=>String(value||"").replace(/[\x00-\x1f\x7f]/g," ").slice(0,200);
 
-function selectedParent(path) {
+export function selectedParent(path) {
   const parent=realpathSync(path);
   assert(lstatSync(parent).isDirectory()&&!within(realpathSync(tmpdir()),parent),"Choose a permanent directory.");
   for(let p=parent;;p=dirname(p)) {
@@ -83,7 +83,7 @@ export async function prepareCandidateMigration({sourcePath,sourceSha256,passwor
   return {sourcePath,sourceSha256,approvedMissing:sortedMissing(missing),workspaceParent,backupParent,key,envelopes,recoveryIdentity,password};
 }
 
-async function describe(vault) {
+export async function describe(vault) {
   const verification=vault.verify();
   const cases=await vault.repository.getAllCases(),workspace=vault.readWorkspace();
   const ids=[...new Set([...cases,...workspace.quickCaptures].flatMap(item=>[...collectEmbeddedCaseImageIds(item)]))].sort();
@@ -96,7 +96,7 @@ async function describe(vault) {
   assert(images.length===verification.imageCount,"Candidate original inventory differs.");
   return {verification,cases,workspace,images,missing:sortedMissing(scan.missingReferences)};
 }
-const logicalDigest=snapshot=>digest(JSON.stringify(snapshot));
+export const logicalDigest=snapshot=>digest(JSON.stringify(snapshot));
 function compareSource(source,snapshot) {
   const data=source.payload.data, byId=new Map(snapshot.cases.map(item=>[item.id,item]));
   assert(byId.size===data.cases.length&&data.cases.every(item=>equal(byId.get(item.id),clean(item))),"Source case payloads differ.");
@@ -109,7 +109,7 @@ function compareSource(source,snapshot) {
   assert(equal(snapshot.missing,sortedMissing(source.missing)),"Source missing references differ.");
   assert(equal(snapshot.verification.recordCounts,source.report.recordCounts),"Source record counts differ.");
 }
-async function hashFile(path) {
+export async function hashFile(path) {
   const hash=createHash("sha256"), before=lstatSync(path);
   assert(before.isFile()&&!before.isSymbolicLink(),"Invalid candidate backup file.");
   for await(const chunk of createReadStream(path))hash.update(chunk);

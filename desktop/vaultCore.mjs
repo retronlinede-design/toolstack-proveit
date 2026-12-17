@@ -573,5 +573,24 @@ export function createSyntheticVaultAdapter(provider) {
       },
     });
   }
-  return Object.freeze({ createSyntheticVaultDirectory, verifySyntheticVault, openSyntheticVault });
+  // Read-only native connection with no write methods. Used by the candidate
+  // inspection window; do not expose the general mutable repository here.
+  function openReadOnlyVault(path, {mode}={}) {
+    const db=openDatabase(path,{mode,readOnly:true,mustExist:true});
+    let closed=false;
+    const repository=Object.freeze({
+      async getAllCases(){return readCases(db);},
+      async getImageById(id){return getImage(db,id);},
+      async readAttachmentInventory(){return transaction(db,false,()=>inventory(db));},
+      async getStorageDiagnostics(){return transaction(db,false,()=>({
+        dbName:provider.dbName,dbVersion:SCHEMA_VERSION,observedAt:new Date().toISOString(),origin:"local-desktop-read-only",
+        recordCounts:{cases:count(db,"cases"),evidence:readState(db).legacyEvidence.length,images:count(db,"images")},
+        attachmentInventory:inventory(db).summary,
+        vault:{syntheticOnly:provider.syntheticOnly!==false,encrypted:provider.encrypted,uniqueBlobs:count(db,"blobs"),workspaceRevision:readState(db).revision},
+      }));},
+    });
+    return Object.freeze({repository,readWorkspace:()=>readState(db),verify:()=>verifyDatabase(db),
+      close(){if(!closed){db.close();closed=true;}}});
+  }
+  return Object.freeze({ createSyntheticVaultDirectory, verifySyntheticVault, openSyntheticVault, openReadOnlyVault });
 }

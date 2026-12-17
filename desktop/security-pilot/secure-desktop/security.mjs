@@ -7,6 +7,11 @@ export { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, restrictPilotContents
 export const CHANNEL_PREFIX = "proveit-secure-pilot:";
 const ERRORS = Object.freeze({
   INVALID_REQUEST: "Unsupported request.",
+  CANDIDATE_LOCK_FIRST: "Close or lock the current workspace before changing its selection.",
+  CANDIDATE_LOCKED: "Unlock the real encrypted candidate first.",
+  CANDIDATE_FOLDER_FAILED: "Select the exact verified encrypted candidate folder, not its parent, backup or generated workspace.",
+  CANDIDATE_UNLOCK_FAILED: "Candidate unlock or integrity verification failed. Check the credential and completed workspace folder.",
+  CANDIDATE_RECOVERY_FAILED: "Independent recovery failed. Check the encrypted backup folder, credential and new recovery destination. The source was not replaced.",
   MIGRATION_WELCOME_ONLY: "Close and reopen the pilot before inspecting a browser backup.",
   NO_MIGRATION_CHECK: "Check a saved backup first.",
   MIGRATION_PENDING: "Complete or cancel the pending migration first.",
@@ -14,7 +19,7 @@ const ERRORS = Object.freeze({
   MIGRATION_CANDIDATE_FAILED: "The new candidate could not be created and reconciled. Existing data was not replaced. Check the selected permanent folder and available space.",
   MIGRATION_BACKUP_FAILED: "The separate encrypted backup could not be independently verified. Existing data was not replaced. Check the backup folder and available space.",
   MIGRATION_FAILED: "Migration could not be fully verified. Existing browser data and backup were not replaced. Do not rely on any incomplete candidate.",
-  INVALID_CREDENTIAL: "Use a throwaway test passphrase of 12–160 characters or a valid test recovery key.",
+  INVALID_CREDENTIAL: "Enter the workspace passphrase (12–160 characters) or its valid recovery key.",
   INVALID_WORKSPACE: "Choose only a verified generated test workspace folder.",
   ALREADY_DURABLE: "This generated workspace is already in permanent storage.",
   INVALID_DESTINATION: "Choose an existing folder outside temporary storage and any generated workspace.",

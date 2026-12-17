@@ -9,6 +9,7 @@ import { DB, PASSWORD, RECOVERY, READY, writeExclusive, createBundle, restoreChe
 
 import { READY_FORMAT, openPaths, checkDirectory, selectDestination, recoverDurableWorkspace } from "./durableWorkspace.mjs";
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
+import { createCandidateReader } from "./candidateReader.mjs";
 import { prepareCandidateMigration, migrateCandidate } from "./migrationCandidate.mjs";
 import { inspectMigrationFile } from "./migrationCheck.mjs";
 import { readGeneratedCases } from "./generatedWorkspace.mjs";
@@ -19,7 +20,7 @@ const MAX_INCIDENTS = 20;
 export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
   unlockPassword: 1, unlockRecovery: 1, lock: 0, saveSample: 0, checkpoint: 0,
   verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0,
-  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0, prepareMigration:1, finishMigration:0, cancelMigration:0, copyMigrationResult:0 });
+  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0, prepareMigration:1, finishMigration:0, cancelMigration:0, copyMigrationResult:0, chooseCandidate:0, unlockCandidatePassword:1, unlockCandidateRecovery:1, recoverCandidatePassword:1, recoverCandidateRecovery:1, lockCandidate:0, closeCandidate:0, copyCandidateResult:0 });
 export class PilotError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
@@ -28,7 +29,7 @@ export function validateArgs(action, args) {
   requireState(Object.hasOwn(ACTIONS, action) && args.length === ACTIONS[action], "INVALID_REQUEST");
   if (ACTIONS[action] === 1) {
     const value = args[0];
-    const recovery = action === "unlockRecovery" || action === "restoreRecovery" || action === "recoverPortableRecovery";
+    const recovery = action === "unlockRecovery" || action === "restoreRecovery" || action === "recoverPortableRecovery" || action === "unlockCandidateRecovery" || action === "recoverCandidateRecovery";
     requireState(typeof value === "string" && value.length <= 160 &&
       (recovery ? /^AGE-SECRET-KEY-1[0-9A-Z]{40,100}$/.test(value) : value.length >= 12 && !/[\x00-\x1f\x7f]/.test(value)), "INVALID_CREDENTIAL");
   }
@@ -40,8 +41,9 @@ function checkpointCandidates(paths) {
     .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
     .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
 }
-export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, confirmMigration = async () => false, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
+export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, confirmMigration = async () => false, chooseCandidate = async () => null, chooseCandidateBackup = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
   const draft = createAttachmentDraft(chooseTestFiles);
+  const candidate=createCandidateReader({chooseCandidate,chooseCandidateBackup,chooseDestination});
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
   let failedAttempts = 0, blockedUntil = 0, placementVerification = null, migrationCheck = null, migrationSourcePath = null, migrationPlan = null, migrationResult = null;
 
@@ -51,7 +53,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     // Locked status may never expose record counts, metadata, originals or keys.
     if (!vault || recoveryPending) return !paths ? {...base,
       ...(migrationCheck?{migrationCheck}:{}),...(migrationPlan?{migrationPrepared:true}:{}),
-      ...(migrationResult?{migrationResult}:{}),
+      ...(migrationResult?{migrationResult}:{}),candidate: candidate.status(),
     } : base;
     const info = vault.verify();
     const cases=await readGeneratedCases(vault);
@@ -126,8 +128,29 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       return status("Independent recovered workspace verified. Unlock the new copy; the backup and previous workspace are unchanged.");
     }catch{throw new PilotError("RESTORE_FAILED");}
   }
+  async function candidateAction(action,...args){
+    requireState(!paths&&!vault&&!migrationPlan,"CANDIDATE_LOCK_FIRST");
+    try{
+      await candidate[action](...args);
+      migrationCheck=null;migrationSourcePath=null;migrationResult=null;
+      return status(action==="recover"?"Recovered candidate verified. Unlock the new copy.":action==="unlock"?"Encrypted candidate verified and unlocked read-only.":"Candidate state updated.");
+    }catch(error){throw new PilotError(error?.code||"CANDIDATE_UNLOCK_FAILED");}
+  }
   const handlers = {
     status: () => status(),
+    chooseCandidate:()=>candidateAction("choose"),
+    unlockCandidatePassword:password=>candidateAction("unlock",{password}),
+    unlockCandidateRecovery:recoveryIdentity=>candidateAction("unlock",{recoveryIdentity}),
+    recoverCandidatePassword:password=>candidateAction("recover",{password}),
+    recoverCandidateRecovery:recoveryIdentity=>candidateAction("recover",{recoveryIdentity}),
+    lockCandidate:()=>candidateAction("lock"),
+    closeCandidate:()=>candidateAction("close"),
+    async copyCandidateResult(){
+      const summary=candidate.status().summary;
+      requireState(summary,"CANDIDATE_LOCKED");
+      copyToClipboard(JSON.stringify(summary,null,2));
+      return status("Candidate verification summary copied. No credentials or local paths included.");
+    },
     async inspectBrowserBackup() {
       requireState(!paths && !vault,"MIGRATION_WELCOME_ONLY");
       migrationCheck = null; migrationSourcePath = null; migrationResult = null;
@@ -300,6 +323,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     if (closing || busy) return Promise.reject(new PilotError("BUSY"));
     try { validateArgs(action, args); } catch (error) { return Promise.reject(error); }
     if(migrationPlan&&!["status","finishMigration","cancelMigration"].includes(action))return Promise.reject(new PilotError("MIGRATION_PENDING"));
+    if(candidate.status().state!=="none"&&!["status","chooseCandidate","unlockCandidatePassword","unlockCandidateRecovery","recoverCandidatePassword","recoverCandidateRecovery","lockCandidate","closeCandidate","copyCandidateResult"].includes(action))return Promise.reject(new PilotError("CANDIDATE_LOCK_FIRST"));
     return serial(() => handlers[action](...args));
   }
   function caseView(action, ...args) {
@@ -317,5 +341,6 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       return executeFullAction(vault,draft,action,...args);
     });
   }
-  return Object.freeze({ execute, caseView, fullView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; migrationPlan=null; migrationSourcePath=null; lock(); } });
+  function candidateView(action,...args){return serial(()=>candidate.view(action,...args));}
+  return Object.freeze({ execute, caseView, fullView, candidateView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; migrationPlan=null; migrationSourcePath=null; candidate.close();lock(); } });
 }

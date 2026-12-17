@@ -8,6 +8,7 @@ const storagePort = name => Object.freeze({
 export const localStorage = storagePort("localStorage");
 export const sessionStorage = storagePort("sessionStorage");
 export const desktopPilot = false;
+export const desktopReadOnly = false;
 export async function readPilotWorkspace() { throw new Error("Desktop operation unavailable."); }
 export async function readDiagnosticImages() {
   const { dbPromise } = await import("../db.js");

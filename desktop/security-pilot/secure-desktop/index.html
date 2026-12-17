@@ -10,9 +10,28 @@
 <body>
   <header><span class="brand">Prove<span>It</span></span><span class="header-title">Secure Workspace</span><span id="state" class="state">Starting…</span></header>
   <main>
-    <aside class="notice"><strong>Synthetic test only outside the migration card.</strong> Use throwaway credentials for generated test workspaces. Your browser cases are not connected. Use a new strong passphrase for an actual migration candidate. Only the migration card below handles existing full backups: inspection is read-only; explicit migration creates a new, distinct encrypted candidate and backup. It does not open real cases in the synthetic test app.</aside>
+    <aside class="notice"><strong>Your encrypted workspace is separate from the generated test workspaces.</strong> Open your real migration candidate read-only, or recover its encrypted backup into a new folder. Browser data is not connected. Editing real cases is not enabled yet.</aside>
     <section id="welcome" hidden>
-      <div class="intro"><h1>Welcome to your secure workspace</h1><p>Create a generated workspace or reopen a test vault from this pilot.</p></div>
+      <div class="intro"><h1>Welcome to your secure workspace</h1><p>Open your encrypted workspace, recover a backup, or continue migration.</p></div>
+      <article id="candidatePanel" class="card"><h2>Encrypted case workspace</h2>
+        <div id="candidateChoose"><p>Choose the exact completed encrypted workspace folder created by migration.</p>
+          <div class="row"><button data-action="chooseCandidate" class="primary">Open encrypted workspace</button></div>
+        </div>
+        <div id="candidateLocked" hidden><p id="readerWorkspacePath" class="path"></p>
+          <form id="candidateUnlockForm"><label for="candidateUnlockMethod">Unlock using</label><select id="candidateUnlockMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
+            <label id="candidateUnlockLabel" for="candidateUnlockCredential">Workspace passphrase</label><input id="candidateUnlockCredential" type="password" maxlength="160" autocomplete="off" required><button type="submit" class="primary">Unlock read-only</button></form>
+          <div class="row"><button data-action="closeCandidate">Back to welcome</button></div>
+        </div>
+        <div id="candidateUnlocked" hidden><p id="readerOpenPath" class="path"></p><p id="readerSummary"></p>
+          <div class="row"><button data-action="openCandidateApp" class="primary">Open ProveIt read-only</button><button data-action="copyCandidateResult">Copy verification result</button><button data-action="lockCandidate">Lock workspace</button></div>
+          <p>Closing the case interface locks the workspace again. No case changes can be saved.</p>
+        </div>
+        <div id="candidateRestore"><h2 class="reader-recovery-heading">Recover encrypted migration backup</h2><p>Recover to a separate permanent folder without opening or replacing the original workspace.</p>
+          <form id="candidateRecoverForm"><label for="candidateRecoverMethod">Recover using</label><select id="candidateRecoverMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
+            <label id="candidateRecoverLabel" for="candidateRecoverCredential">Workspace passphrase</label><input id="candidateRecoverCredential" type="password" maxlength="160" autocomplete="off" required><button type="submit">Recover to new folder</button></form>
+        </div>
+      </article>
+      <div id="otherWorkspaceOptions">
       <article class="card"><h2>Check browser backup for migration</h2><p>Select your latest full-app JSON backup. This checks it locally without importing cases, uploading data or changing the backup.</p>
         <div class="row"><button data-action="inspectBrowserBackup">Check saved backup</button><button data-action="copyMigrationCheck" disabled>Copy backup check result</button></div>
         <p id="migrationStatus" aria-live="polite"></p><pre id="migrationResult" hidden></pre>
@@ -33,7 +52,7 @@
         </div>
       </article>
       <div class="two">
-        <article class="card"><h2>Create a test workspace</h2><p>Set a new test passphrase. A separate recovery key will be generated.</p>
+        <article class="card"><h2>Create a test workspace</h2><p>Synthetic test only. Set a new test passphrase. A separate recovery key will be generated.</p>
           <form id="createForm"><label for="createPassword">Test passphrase</label><input id="createPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required placeholder="At least 12 characters">
             <label for="confirmPassword">Confirm passphrase</label><input id="confirmPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required>
             <button type="submit" class="primary">Create encrypted workspace</button>
@@ -45,6 +64,7 @@
         <form id="portableForm"><label for="portableMethod">Recover using</label><select id="portableMethod"><option value="password">Test passphrase</option><option value="recovery">Test recovery key</option></select>
         <label id="portableLabel" for="portableCredential">Test passphrase</label><input id="portableCredential" type="password" maxlength="160" autocomplete="off" required><button type="submit">Recover to new folder</button></form>
       </article>
+      </div>
     </section>
     <section id="recovery" hidden>
       <div class="intro"><h1>Save your recovery key</h1><p>This test key can unlock your vault independently of its test password.</p></div>

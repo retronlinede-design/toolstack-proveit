@@ -46,12 +46,16 @@ export function installCaseHandlers(ipcMain, contents, controller) {
   }
   return () => actions.forEach(action => ipcMain.removeHandler(CASE_PREFIX + action));
 }
-export function configureCaseSession(session, assets, {generatedImages=false}={}) {
-  const csp=generatedImages ? CSP.replace("img-src 'self'","img-src 'self' data:") : CSP;
+export function configureCaseSession(session, assets, {generatedImages=false,candidateImages=false}={}) {
+  const csp=generatedImages||candidateImages ? CSP.replace("img-src 'self'","img-src 'self' data:") : CSP;
   session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_contents,_permission,callback) => callback(false));
   session.setDevicePermissionHandler(() => false);
-  session.webRequest.onBeforeRequest((details,callback) => callback({ cancel: !assets.has(details.url) && !(generatedImages && details.resourceType==="image" && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(details.url) && details.url.length<=65536) }));
+  session.webRequest.onBeforeRequest((details,callback) => {
+    const generated=generatedImages&&details.resourceType==="image"&&details.url.length<=65536&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(details.url);
+    const candidate=candidateImages&&details.resourceType==="image"&&details.url.length<=45*1024*1024&&/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(details.url);
+    callback({cancel:!assets.has(details.url)&&!generated&&!candidate});
+  });
   session.on("will-download",event => event.preventDefault());
   session.protocol.handle("proveit-case", request => {
     const asset = request.method === "GET" && assets.get(request.url);

@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { buildFullBackupAllPayload } from "../../../src/backup/fullBackup.js";
 import { inspectMigrationFile } from "./migrationCheck.mjs";
-let api,provider,synthetic,security;
+let api,provider,synthetic,security,readerAPI;
 try {
   api=await import("./migrationCandidate.mjs");provider=await import("./migrationVaultProvider.mjs");
-  synthetic=await import("../encryptedWorkspaceProvider.mjs");security=await import("../securityPrimitives.mjs");
+  synthetic=await import("../encryptedWorkspaceProvider.mjs");security=await import("../securityPrimitives.mjs");readerAPI=await import("./candidateReader.mjs");
 }catch(error){if(error.code!=="ERR_MODULE_NOT_FOUND"||!/age-encryption|better-sqlite3-multiple-ciphers/.test(error.message))throw error;}
 const password="generated-private-candidate-passphrase";
 const marker="GENERATED-MIGRATION-PRIVATE-MARKER";
@@ -77,7 +77,25 @@ async function run(scale){
       assert.equal(file.includes(Buffer.from(plan.recoveryIdentity)),false);
     }
     assert.equal(readdirSync(workspaceParent).length,1);assert.equal(readdirSync(backupParent).length,1);
+    if(scale){
+      const recoveryParent=join(root,"recovery");mkdirSync(recoveryParent);
+      const reader=readerAPI.createCandidateReader({chooseCandidate:async()=>result.workspacePath,chooseCandidateBackup:async()=>result.backupPath,chooseDestination:async()=>recoveryParent});
+      try{
+        await reader.choose();
+        const opened=await reader.unlock({password});
+        assert.equal(opened.summary.logicalSha256,result.result.logicalSha256);
+        assert.equal(opened.summary.originalCount,81);assert.equal(opened.summary.caseCount,10);
+        assert.equal((await reader.view("snapshot")).images.length,81);
+        reader.close();
+        renameSync(result.workspacePath,result.workspacePath+"-offline");
+        await reader.recover({recoveryIdentity:plan.recoveryIdentity});
+        const recovered=await reader.unlock({password});
+        assert.equal(recovered.summary.logicalSha256,result.result.logicalSha256);
+        assert.equal(recovered.summary.recovered.verified,true);
+        assert.equal(recovered.summary.missingReferences,1);
+      }finally{reader.close();}
+    }
   }finally{rmSync(root,{recursive:true,force:true});}
 }
 test("explicit candidate approval, source binding, exact encrypted migration, independent backup, known gap preserved", {skip:!api},()=>run(false));
-test("generated >300 MB actual-scale candidate migration, reopen and independent backup",{skip:!api||process.env.PROVEIT_CANDIDATE_SCALE!=="1"},()=>run(true));
+test("generated >300 MB candidate migration, standalone read-only reopen and source-independent recovery",{skip:!api||process.env.PROVEIT_CANDIDATE_SCALE!=="1"},()=>run(true));

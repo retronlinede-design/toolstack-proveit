@@ -10,7 +10,7 @@ function message(text, error = false) {
   document.querySelector(".result").dataset.busy = String(busy);
 }
 function clearCredentials() {
-  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm"]) $(id).value = "";
+  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm", "candidateUnlockCredential", "candidateRecoverCredential"]) $(id).value = "";
 }
 function syncControls() {
   document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
@@ -33,6 +33,17 @@ function render(result) {
   // Never retain the one-time recovery key in model; only the visible readonly field.
   const { recoveryKey, migrationRecoveryKey, ...safeModel } = result;
   model = safeModel;
+  const candidate=model.candidate||{state:"none"};
+  $("candidatePanel").hidden=!!model.migrationPrepared;
+  $("otherWorkspaceOptions").hidden=candidate.state!=="none";
+  $("candidateChoose").hidden=candidate.state!=="none";
+  $("candidateLocked").hidden=candidate.state!=="locked";
+  $("candidateUnlocked").hidden=candidate.state!=="unlocked";
+  $("candidateRestore").hidden=candidate.state!=="none";
+  $("readerWorkspacePath").textContent=candidate.state==="locked"?candidate.workspacePath:"";
+  $("readerOpenPath").textContent=candidate.state==="unlocked"?candidate.workspacePath:"";
+  const summary=candidate.summary;
+  $("readerSummary").textContent=summary?summary.caseCount+" cases · "+summary.folderCount+" folders · "+summary.originalCount+" verified originals · "+summary.missingReferences+" missing reference(s). "+(summary.recovered?.verified?"Recovered copy verified.":"Migration digest matches."):"";
   const state = model.state;
   const check = state === "welcome" ? model.migrationCheck : null;
   $("migrationStatus").textContent = model.migrationResult ? "New encrypted candidate and separate backup verified." : !check ? "" : check.outcome === "checks-passed" ? "Read-only checks passed. You may prepare a new encrypted candidate." :
@@ -47,8 +58,8 @@ function render(result) {
   $("candidatePath").textContent=model.migrationResult?.workspacePath||"";
   $("candidateBackupPath").textContent=model.migrationResult?.backupPath||"";
   for (const section of sections) $(section).hidden = section !== state;
-  $("state").textContent = stateLabels[state];
-  $("state").dataset.state = state;
+  $("state").textContent = candidate.state!=="none"?(candidate.state==="locked"?"Encrypted workspace locked":"Read-only workspace unlocked"):stateLabels[state];
+  $("state").dataset.state = candidate.state!=="none"?candidate.state:state;
   if (state !== "recovery") {
     $("recoveryKey").value = "";
     $("recoverySaved").checked = false;
@@ -93,6 +104,7 @@ function unavailable() {
   $("migrationResult").hidden = true;
   $("migrationKey").value="";$("migrationKeySaved").checked=false;
   $("candidatePath").textContent="";$("candidateBackupPath").textContent="";
+  $("readerWorkspacePath").textContent="";$("readerOpenPath").textContent="";$("readerSummary").textContent="";
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
   for (const name of ["workspaceName","workspacePlacement","backupPath","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";
@@ -122,6 +134,18 @@ async function run(action, credential) {
     unavailable();
     message("Desktop session unavailable. Close and reopen the pilot.", true);
   } finally { busy = false; credential = undefined; syncControls(); document.querySelector(".result").dataset.busy = "false"; }
+}
+for(const [prefix,passwordAction,recoveryAction] of [["candidateUnlock","unlockCandidatePassword","unlockCandidateRecovery"],["candidateRecover","recoverCandidatePassword","recoverCandidateRecovery"]]){
+  $(prefix+"Form").addEventListener("submit",event=>{
+    event.preventDefault();
+    const credential=$(prefix+"Credential").value;
+    $(prefix+"Credential").value="";
+    run($(prefix+"Method").value==="recovery"?recoveryAction:passwordAction,credential);
+  });
+  $(prefix+"Method").addEventListener("change",()=>{
+    $(prefix+"Credential").value="";
+    $(prefix+"Label").textContent=$(prefix+"Method").value==="recovery"?"Recovery key":"Workspace passphrase";
+  });
 }
 $("migrationForm").addEventListener("submit",event=>{
   event.preventDefault();

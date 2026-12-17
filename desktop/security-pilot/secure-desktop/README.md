@@ -251,3 +251,28 @@ The optional actual-scale generated candidate test (10 cases, 4 folders,
 157 available references, 81 originals, 1 known missing) is run on the
 engineering host with
 `PROVEIT_CANDIDATE_SCALE=1 node --test desktop/security-pilot/secure-desktop/migrationCandidate.test.mjs`.
+
+## 09B: reopen and recover a migrated candidate, read-only
+
+Launch the dashboard after stopping the previous build. Choose **Open encrypted
+migration candidate**, select the actual `proveit-encrypted-candidate-...`
+folder, and unlock locally. The native database connection is read-only and
+the logical digest of all records and originals must match the published 09A
+checkpoint before the reader opens. Copy verification contains aggregate
+counts and hashes, not paths, case names, record contents or credentials.
+Open ProveIt to browse using the familiar interface; the real reader has no
+write IPC or attachment import. Verified raster images and small plain text
+are previewable; full PDF, Word and other original previews/downloads are
+intentionally unavailable in this stage. Close the reader to lock again.
+Case-level UI locks are not separate cryptographic vaults.
+
+To test independent recovery, return to welcome, choose the separate
+`proveit-encrypted-backup-...` generation and provide its password or recovery
+key locally. Select a distinct permanent destination parent. Recovery verifies
+the encrypted file checksums and key envelope, allocates a unique new
+candidate and compares its logical digest. Unlock this recovered copy and
+check its copied summary against the original. Do not delete the original
+candidate, browser data or source backup. The recovered copy is a recovery
+test, not a second editable workspace. This stage does not yet enable real
+writes, capture, or production cutover. Windows reopen/recovery and reboot
+acceptance are required; folder separation alone is not off-device backup.

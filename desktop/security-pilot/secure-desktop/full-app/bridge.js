@@ -12,4 +12,4 @@ export function invoke(action, ...args) {
   pending = next.catch(() => {});
   return next;
 }
-export const unavailable = () => Promise.reject(new Error("Not enabled in this generated desktop test. No changes were saved."));
+export const unavailable = () => Promise.reject(new Error("Not enabled in this desktop session. No changes were saved."));
