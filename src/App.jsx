@@ -1,3 +1,4 @@
+import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, savePilotRecord } from "./platform/runtime.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
 import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
@@ -1201,6 +1202,7 @@ export default function ProveItApp() {
   };
 
   const handleStorageDiagnostics = async () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setStorageDiagnosticsOpen(true);
     refreshRescueSnapshot();
     refreshBackupMeta();
@@ -1242,6 +1244,7 @@ export default function ProveItApp() {
   };
 
   const requestStoragePersistence = async () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     try {
       if (typeof navigator.storage?.persist !== "function") throw new Error("This browser does not support persistent-storage requests.");
       const granted = await navigator.storage.persist();
@@ -1323,6 +1326,7 @@ export default function ProveItApp() {
   }, [refreshRescueSnapshot]);
 
   const handleFullBackup = async () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     try {
       const capturesForBackup = quickCapturesRef.current;
       const snapshot = await readBackupSnapshot({ quickCaptures: capturesForBackup });
@@ -1390,6 +1394,7 @@ export default function ProveItApp() {
   };
 
   const handleUpdateCase = async (updatedCase, options = {}) => {
+    if (desktopPilot) { showAppNotice("warning", "Only generated incident and evidence form saves are enabled."); return false; }
     try {
       const sequenceGroupMeta = options.sequenceGroupMeta || getSequenceGroupMetaForCase(updatedCase.id, readSequenceGroupMetaStore());
       const issueResult = normalizeCaseIssues(updatedCase, {
@@ -1420,6 +1425,7 @@ export default function ProveItApp() {
   };
 
   const openPinManager = (caseItem, mode = null) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     if (!caseItem) return;
     setPinManagerState({
       open: true,
@@ -1597,6 +1603,7 @@ export default function ProveItApp() {
   };
 
   const openGptDeltaModal = () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setGptDeltaText("");
     setGptDeltaError("");
     setGptDeltaPreview(null);
@@ -1700,6 +1707,7 @@ export default function ProveItApp() {
 
 
   const openLedgerModal = (preset = {}, ledgerId = null) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const existingGroups = Array.from(new Set((selectedCase?.ledger || [])
       .map(item => item.batchLabel)
       .filter(label => label && label.trim() !== "")));
@@ -1881,6 +1889,7 @@ export default function ProveItApp() {
   }
 
   const openDocumentModal = (preset = {}, documentId = null, mode = "document", options = {}) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const nextForm = {
       ...EMPTY_DOCUMENT_FORM,
       ...preset,
@@ -2064,6 +2073,7 @@ export default function ProveItApp() {
   };
 
   const handleDocumentFiles = async (event) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
     showFileSizeWarnings(files);
@@ -2145,6 +2155,7 @@ export default function ProveItApp() {
     folders: snapshotFolders,
     quickCaptures: snapshotQuickCaptures,
   } = {}) => {
+    if (desktopPilot) return null;
     const sourceCases = Array.isArray(snapshotCases) ? snapshotCases : await getAllCases();
     if (sourceCases.length === 0) return null;
 
@@ -2484,6 +2495,7 @@ export default function ProveItApp() {
     : undefined;
 
   const createFolder = () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const name = folderNameInput.trim();
     if (!name) return;
     const now = new Date().toISOString();
@@ -2502,6 +2514,7 @@ export default function ProveItApp() {
   };
 
   const updateFolder = (folderId, patch = {}) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setCaseFolders((prev) =>
       prev.map((item) =>
         item.id === folderId
@@ -2519,6 +2532,7 @@ export default function ProveItApp() {
   };
 
   const deleteFolder = async (folderId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const folder = caseFolders.find((item) => item.id === folderId);
     if (!folder) return;
     const affectedCases = cases.filter((caseItem) => caseItem.folderId === folderId);
@@ -2622,7 +2636,7 @@ export default function ProveItApp() {
           const normalized = validStoredCases.map((caseItem) => normalizeStoredCase(caseItem, {
             sequenceGroupMeta: getSequenceGroupMetaForCase(caseItem.id, metadataStore),
           }));
-          await Promise.all(normalized.filter((caseItem, index) => caseItem !== validStoredCases[index]).map(saveCase));
+          if (!desktopPilot) await Promise.all(normalized.filter((caseItem, index) => caseItem !== validStoredCases[index]).map(saveCase));
           setCases(normalized);
           if (rejectedStoredCases.length) showAppNotice("warning", `${rejectedStoredCases.length} stored case${rejectedStoredCases.length === 1 ? " was" : "s were"} skipped because its structure is unsupported or malformed.`);
         }
@@ -2697,9 +2711,7 @@ export default function ProveItApp() {
 
     async function loadAttachmentDiagnosticImages() {
       try {
-        const { dbPromise } = await import("./db");
-        const db = await dbPromise;
-        const images = await db.getAll("images");
+        const images = await readDiagnosticImages();
         if (!cancelled) setAttachmentDiagnosticImages(images || []);
       } catch (error) {
         console.error("Failed to load attachment diagnostics images", error);
@@ -2722,7 +2734,7 @@ export default function ProveItApp() {
   }, [caseFolders]);
 
   useEffect(() => {
-    if (loadingCases || cases.length === 0) return;
+    if (desktopPilot || loadingCases || cases.length === 0) return;
     if (rescueSnapshotTimerRef.current) {
       window.clearTimeout(rescueSnapshotTimerRef.current);
     }
@@ -2749,6 +2761,7 @@ export default function ProveItApp() {
   }, [activeTab]);
 
   const exportSelectedCaseBackup = async () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     if (!selectedCase) return;
 
     try {
@@ -2772,6 +2785,7 @@ export default function ProveItApp() {
   };
 
   const exportCaseReasoningExport = (caseId, mode = "compact") => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const c = cases.find((item) => item.id === caseId);
     if (!c) return;
 
@@ -2794,6 +2808,7 @@ export default function ProveItApp() {
   };
 
   const handleCopyLinkMapExport = async (caseId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const c = cases.find((item) => item.id === caseId);
     if (!c) {
       showAppNotice("error", "Could not find the selected case.");
@@ -2940,6 +2955,7 @@ export default function ProveItApp() {
   };
 
   const importData = async (event) => {
+    if (desktopPilot) return;
     const file = event.target.files?.[0];
     if (!file) return;
     if (importBusy || importConfirmationRef.current) {
@@ -3080,6 +3096,7 @@ export default function ProveItApp() {
   };
 
   const restoreRescueSnapshot = async () => {
+    if (desktopPilot) return;
     await createEmergencyBackupFromDb("rescueRestore:before");
     const rescue = readRescueSnapshot();
     setRescueSnapshot(rescue);
@@ -3133,6 +3150,7 @@ export default function ProveItApp() {
   };
 
   const createDefaultCase = async () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const newCase = {
       id: generateId(),
       name: `New Case ${cases.length + 1}`,
@@ -3218,6 +3236,7 @@ export default function ProveItApp() {
   };
 
   const handleDeleteCase = async (caseId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     if (window.confirm("Delete this case and all linked evidence?")) {
       try {
         await deleteCase(caseId);
@@ -3234,6 +3253,7 @@ export default function ProveItApp() {
   };
 
   const deleteRecord = async (recordType, recordId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     if (!selectedCase) return;
 
     if (window.confirm("Delete this record permanently?")) {
@@ -3260,12 +3280,14 @@ export default function ProveItApp() {
   };
 
   const openCreateCaseModal = () => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setEditingCase(null);
     setForm({ name: "", category: "general", customCategory: "", notes: "", description: "" });
     setShowCreate(true);
   };
 
   const openEditCaseModal = (caseItem) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setEditingCase(caseItem);
     setForm({
       name: caseItem.name,
@@ -3278,6 +3300,7 @@ export default function ProveItApp() {
   };
 
   const openRecordModal = (type, initialFormState = {}) => {
+    if (desktopPilot && !["incidents", "evidence"].includes(type)) { showAppNotice("warning", "Only generated incident and evidence editing is enabled."); return; }
     const initialLinkedEvidenceIds = Array.isArray(initialFormState.linkedEvidenceIds) ? initialFormState.linkedEvidenceIds : [];
     setRecordType(type);
     setEditingRecord(null);
@@ -3295,6 +3318,7 @@ export default function ProveItApp() {
   };
 
   const exportCaseReasoningExportV3 = (caseId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const c = cases.find((item) => item.id === caseId);
     if (!c) return;
     const payload = buildCaseReasoningExportV3Payload(c);
@@ -3303,6 +3327,7 @@ export default function ProveItApp() {
   };
 
   const openEditRecordModal = (type, item, options = {}) => {
+    if (desktopPilot && !["incidents", "evidence"].includes(type)) { showAppNotice("warning", "Only generated incident and evidence editing is enabled."); return; }
     const currentRecord = item?.id && Array.isArray(selectedCase?.[type])
       ? selectedCase[type].find((record) => record.id === item.id) || item
       : item;
@@ -3345,6 +3370,7 @@ export default function ProveItApp() {
   };
 
 const handleRecordFiles = async (event) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
   const files = Array.from(event.target.files || []);
   if (!files.length) return;
   showFileSizeWarnings(files);
@@ -3385,6 +3411,7 @@ const handleRecordFiles = async (event) => {
 };
 
   const handleCaptureFiles = async (event) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
     showFileSizeWarnings(files);
@@ -3399,6 +3426,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const removeRecordAttachment = (attachmentId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setRecordForm((prev) => {
       const updatedAttachments = prev.attachments.filter((file) => file.id !== attachmentId);
       let allowLastEvidenceAttachmentRemoval = true;
@@ -3492,7 +3520,13 @@ const handleRecordFiles = async (event) => {
     const newImageIds = getNewImageIdsForCaseUpdate(selectedCase, updatedCase);
 
     try {
-      await saveCase(updatedCase);
+      if (desktopPilot) {
+        updatedCase = await savePilotRecord({ caseId: selectedCase.id, baseRevision: selectedCase.revision,
+          recordType, recordId: currentEditingRecord?.id || null, input: payloadForUpsert });
+        showAppNotice("success", `Saved to encrypted workspace · case revision ${updatedCase.revision}`);
+      } else {
+        await saveCase(updatedCase);
+      }
       setCases((prev) =>
         prev.map((c) =>
           c.id === selectedCase.id ? updatedCase : c
@@ -3541,6 +3575,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const saveQuickCapture = async () => {
+    if (desktopPilot) return;
     if (!captureForm.caseId || !captureForm.title.trim()) return;
 
     const selectedCaptureCase = cases.find((c) => String(c.id) === String(captureForm.caseId));
@@ -3553,6 +3588,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const convertCapture = async (captureId, targetType) => {
+    if (desktopPilot) return;
     const capture = quickCaptures.find((item) => item.id === captureId);
     if (!capture) return;
 
@@ -3586,6 +3622,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const archiveCapture = (captureId) => {
+    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setQuickCaptures((prev) =>
       prev.map((item) => (item.id === captureId ? archiveQuickCapture(item) : item))
     );
@@ -4046,7 +4083,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const backupStatus = getBackupStatus(lastBackupMeta);
-  const compactBackupStatus = getCompactBackupStatus(lastBackupMeta);
+  const compactBackupStatus = desktopPilot ? { label: "Encrypted checkpoint in dashboard", className: "" } : getCompactBackupStatus(lastBackupMeta);
   const backupTimestampLabel = formatBackupMetaTimestamp(lastBackupMeta);
   const currentOrigin = typeof window !== "undefined" ? window.location.origin : "";
   const isLocalhostOrigin = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|$)/i.test(currentOrigin);
@@ -4060,7 +4097,7 @@ const handleRecordFiles = async (event) => {
   const rescueSnapshotCanRestore = Boolean(rescueSnapshot?.available && rescueSnapshot.caseCount > 0 && !rescueSnapshot.corrupt);
   const rescueSnapshotCorrupt = Boolean(rescueSnapshot?.corrupt);
   const showRescueSnapshotRecovery = onCaseListPage && !rescueSnapshotRecoveryIgnored && diagnosticCaseCount === 0 && rescueSnapshotCanRestore;
-  const showRecoveryPanel = onCaseListPage && (showRescueSnapshotRecovery || backupNeedsAttention || diagnosticCaseCount === 0 || !!emptyDbWarning);
+  const showRecoveryPanel = !desktopPilot && onCaseListPage && (showRescueSnapshotRecovery || backupNeedsAttention || diagnosticCaseCount === 0 || !!emptyDbWarning);
   const recoveryMessage = showRescueSnapshotRecovery
     ? "IndexedDB is empty, but a Rescue Snapshot exists."
     : diagnosticCaseCount === 0 || emptyDbWarning
@@ -4184,7 +4221,7 @@ const handleRecordFiles = async (event) => {
     { label: "Folders", icon: Folder, onClick: () => navigateDashboard(), active: onCaseListPage && !activeFolderId },
     { label: "Export / Import", icon: Download, onClick: () => { setExportImportOpen(true); setMobileSidebarOpen(false); } },
     { label: "Settings", icon: Settings, onClick: () => { setSettingsOpen(true); setMobileSidebarOpen(false); } },
-  ];
+  ].filter(item => !desktopPilot || !["Export / Import", "Settings"].includes(item.label));
 
   return (
     <div data-theme="dark" className={`proveit-dark-shell min-h-screen ${onCaseListPage ? "case-dashboard-shell" : ""}`}>
@@ -4220,11 +4257,14 @@ const handleRecordFiles = async (event) => {
           })}
         </nav>
         <div className="proveit-sidebar-footer">
-          <button type="button" title={sidebarCollapsed ? "Lock App" : undefined} onClick={appLockEnabled ? lockApp : () => { setSettingsOpen(true); setMobileSidebarOpen(false); }} className="proveit-sidebar-link"><Lock className="h-[18px] w-[18px] shrink-0" /><span>Lock App</span></button>
+          <button type="button" disabled={desktopPilot} title={sidebarCollapsed ? "Lock App" : undefined} onClick={appLockEnabled ? lockApp : () => { setSettingsOpen(true); setMobileSidebarOpen(false); }} className="proveit-sidebar-link"><Lock className="h-[18px] w-[18px] shrink-0" /><span>Lock App</span></button>
           <p><span className="proveit-sidebar-status-dot" /> <span>Local and offline</span></p>
         </div>
       </aside>
       <main className="proveit-main">
+      {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
+        <strong>Encrypted desktop integration test — generated data only.</strong> Browse the full case interface. Create or edit incidents and evidence with titles beginning “Generated” or “Test”. File uploads, deletion, new cases, other writes and browser backups are disabled. Navigation and layout preferences are session-only. Close this window to lock or back up using the secure dashboard.
+      </section>}
       {appNotice ? (
         <div
           className="proveit-app-notification fixed right-3 top-3 z-[120] w-[calc(100%-1.5rem)] max-w-md sm:right-4 sm:top-4 sm:w-full"
@@ -4290,7 +4330,7 @@ const handleRecordFiles = async (event) => {
           </p>
         </DialogShell>
       ) : null}
-      {exportImportOpen ? (
+      {!desktopPilot && exportImportOpen ? (
         <DialogShell
           title="Export & Import"
           description="Back up, export, or import local browser data."
@@ -4326,7 +4366,7 @@ const handleRecordFiles = async (event) => {
               <div id="export-import-section-restore" hidden={exportImportExpandedSection !== "restore"} className="proveit-export-import-section-content">
                 <div className="proveit-export-import-warning rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">Import changes local browser data. A current complete Full App Backup is required first. Cases and records merge by ID: omitted fields and local-only records are kept, while supplied fields—including explicit empty values—replace current values. Imports do not compare timestamps or resolve conflicts.</div>
                 <p className="mt-3 text-xs leading-5 text-neutral-500">Choose a backup to validate it first. No local data changes until you explicitly confirm import.</p>
-                <input ref={importFileInputRef} type="file" accept="application/json,.json" className="sr-only" onChange={importData} />
+                <input ref={importFileInputRef} type="file" disabled={desktopPilot} accept="application/json,.json" className="sr-only" onChange={importData} />
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"><button type="button" onClick={() => importFileInputRef.current?.click()} disabled={importBusy || importConfirmationRef.current} aria-describedby="export-import-file-status" className="proveit-modal-action proveit-modal-action-primary inline-flex w-full items-center justify-center gap-2 sm:w-auto"><Upload className="h-4 w-4" />{importBusy ? "Importing Backup JSON…" : "Choose Backup JSON"}</button>{importSelectedFileName ? <p className="text-xs text-neutral-500">Selected file: <span className="font-semibold text-neutral-800">{importSelectedFileName}</span></p> : null}</div>
                 <p id="export-import-file-status" className={`proveit-export-import-status is-${exportImportStatus.tone}`} role="status" aria-live="polite">{exportImportStatus.message || "No backup file selected."}</p>
                 {importPreview ? <div className="proveit-import-preview" aria-live="polite">
@@ -4357,7 +4397,7 @@ const handleRecordFiles = async (event) => {
           </div>
         </DialogShell>
       ) : null}
-      {settingsOpen ? (
+      {!desktopPilot && settingsOpen ? (
         <DialogShell
           title="Settings"
           description="Manage privacy, data tools, diagnostics, and app details."
@@ -4938,7 +4978,7 @@ const handleRecordFiles = async (event) => {
           </div>
         ) : null}
 
-        {storageDiagnosticsOpen ? (
+        {!desktopPilot && storageDiagnosticsOpen ? (
           <section className="proveit-storage-diagnostics mb-6 rounded-2xl border p-4 text-sm shadow-sm print:hidden" aria-labelledby="storage-diagnostics-heading">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
@@ -5424,7 +5464,7 @@ const handleRecordFiles = async (event) => {
           />
         )}
 
-        {SHOW_REVIEW_QUEUE && showQuickCapture && (
+        {!desktopPilot && SHOW_REVIEW_QUEUE && showQuickCapture && (
           <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
             <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-xl">
               <h2 className="mb-4 text-xl font-semibold">Quick Capture</h2>
@@ -5439,7 +5479,7 @@ const handleRecordFiles = async (event) => {
 
               <label className="mb-3 block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                 Add phone photos, screenshots, PDFs, or documents
-                <input type="file" multiple className="hidden" onChange={handleCaptureFiles} accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.eml,message/rfc822" />
+                <input type="file" disabled={desktopPilot} multiple className="hidden" onChange={handleCaptureFiles} accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.eml,message/rfc822" />
               </label>
 
               {captureForm.attachments.length > 0 && (
@@ -5961,6 +6001,7 @@ const handleRecordFiles = async (event) => {
                   
                   <input
                     type="file"
+                    disabled={desktopPilot}
                     id="document-attachments-input"
                     multiple
                     onChange={handleDocumentFiles}

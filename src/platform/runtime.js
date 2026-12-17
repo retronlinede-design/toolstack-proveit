@@ -1,0 +1,21 @@
+// Browser platform implementation. Desktop builds replace this module at build time;
+// no runtime detection and no fallback from a desktop workspace to browser storage.
+const storagePort = name => Object.freeze({
+  getItem(key) { return globalThis[name]?.getItem(key) ?? null; },
+  setItem(key, value) { globalThis[name].setItem(key, value); },
+  removeItem(key) { globalThis[name].removeItem(key); },
+});
+export const localStorage = storagePort("localStorage");
+export const sessionStorage = storagePort("sessionStorage");
+export const desktopPilot = false;
+export async function readDiagnosticImages() {
+  const { dbPromise } = await import("../db.js");
+  const db = await dbPromise;
+  return db.getAll("images");
+}
+export async function savePilotRecord() { throw new Error("Desktop operation unavailable."); }
+
+export async function readBrowserDatabaseDiagnostics() {
+  const { dbPromise, getDbLifecycleDiagnostics } = await import("../db.js");
+  return { db: await dbPromise, getDbLifecycleDiagnostics };
+}

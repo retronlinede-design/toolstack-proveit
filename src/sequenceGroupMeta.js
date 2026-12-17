@@ -1,3 +1,4 @@
+import { localStorage } from "./platform/runtime.js";
 export const SEQUENCE_GROUP_META_STORAGE_KEY = "toolstack.proveit.v1.sequenceGroupMeta";
 
 function text(value) {

@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { validateCaseArgs } from "./caseWorkspace.mjs";
 export const CASE_URL = "proveit-case://workspace/index.html";
 export const CASE_PREFIX = "proveit-generated-case:";
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-const MIME = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8" };
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const MIME = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8", png: "image/png" };
 export function caseAssets(root) {
   const assets = new Map();
   function add(url, file, type) {
@@ -16,7 +16,7 @@ export function caseAssets(root) {
   const dir = join(root,"assets");
   if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) throw new Error("Invalid generated asset directory.");
   for (const name of readdirSync(dir)) {
-    const match = /^[a-zA-Z0-9_-]+\.(js|css)$/.exec(name);
+    const match = /^[a-zA-Z0-9_-]+\.(js|css|png)$/.exec(name);
     if (!match) throw new Error("Unexpected generated case asset.");
     add("proveit-case://workspace/assets/" + name, join(dir,name), MIME[match[1]]);
   }

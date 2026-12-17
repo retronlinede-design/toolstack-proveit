@@ -1,3 +1,4 @@
+import { desktopPilot } from "../platform/runtime.js";
 import { X, Download, FileText } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import {
@@ -24,6 +25,9 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
   const previewType = getPreviewMimeType(url, type);
   const isImage = isAllowedPreviewImageMimeType(previewType);
   const isPDF = previewType === "application/pdf";
+  const original = file?.storage?.imageId ? imageCache[file.storage.imageId] : null;
+  const textOriginal = desktopPilot && original?.verified === true && /^data:(text\/plain|application\/octet-stream);base64,/.test(url || "")
+    ? new TextDecoder().decode(Uint8Array.from(atob(url.split(",")[1]), c => c.charCodeAt(0))) : null;
 
   useEffect(() => {
     return () => {
@@ -60,7 +64,8 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
           {isPDF && url && (
             <iframe src={url} className="h-full w-full rounded-lg bg-white shadow-2xl" title={name} />
           )}
-          {(!isImage && !isPDF) || !url ? (
+          {textOriginal !== null && <div className="w-full overflow-auto rounded-xl bg-slate-950 p-6 text-slate-100"><p className="font-semibold text-teal-300">Original checksum verified</p><pre className="my-4 whitespace-pre-wrap">{textOriginal}</pre><p className="break-all text-xs">SHA-256: {original.sha256}</p></div>}
+          {textOriginal === null && ((!isImage && !isPDF) || !url) ? (
             <div className="flex flex-col items-center gap-4 rounded-3xl bg-white p-12 text-center shadow-2xl">
               <div className="rounded-full bg-neutral-100 p-6">
                 <FileText className="h-12 w-12 text-neutral-400" />
@@ -80,6 +85,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
           </div>
           <button
             onClick={handleDownload}
+            disabled={desktopPilot}
             className="flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-sm font-bold text-neutral-900 transition-transform hover:scale-105 active:scale-95"
           >
             <Download className="h-4 w-4" />

@@ -1,3 +1,4 @@
+import { localStorage } from "./platform/runtime.js";
 export const APP_LOCK_STORAGE_KEY = "toolstack.proveit.v1.appLock";
 export const APP_LOCK_ITERATIONS = 100000;
 export const APP_LOCK_AUTO_LOCK_OPTIONS = [null, 15, 30, 60];

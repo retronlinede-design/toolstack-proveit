@@ -1,3 +1,4 @@
+import { desktopPilot } from "../platform/runtime.js";
 import EvidenceRecordCard from "./EvidenceRecordCard.jsx";
 import IncidentRecordCard from "./IncidentRecordCard.jsx";
 import StrategyRecordCard from "./StrategyRecordCard.jsx";
@@ -21,7 +22,7 @@ export default function RecordCard({
   const sharedProps = { item, selectedCase, imageCache, onPreviewFile, openEditRecordModal, onConvertRecord, onArchiveStrategy, deleteRecord, openLinkedRecord };
 
   if (recordType === "strategy") return <StrategyRecordCard {...sharedProps} />;
-  if (recordType === "incidents") return <IncidentRecordCard {...sharedProps} showTypeBadge={showTypeBadge} isTimeline={isTimeline} isMilestone={isMilestone} isActionItem={isActionItem} />;
-  if (recordType === "evidence") return <EvidenceRecordCard {...sharedProps} showTypeBadge={showTypeBadge} isMilestone={isMilestone} isActionItem={isActionItem} />;
+  if (recordType === "incidents") return <IncidentRecordCard {...sharedProps} readOnly={desktopPilot} showTypeBadge={showTypeBadge} isTimeline={isTimeline} isMilestone={isMilestone} isActionItem={isActionItem} />;
+  if (recordType === "evidence") return <EvidenceRecordCard {...sharedProps} readOnly={desktopPilot} attachmentStorageLabel={desktopPilot ? "encrypted desktop" : "IndexedDB"} showTypeBadge={showTypeBadge} isMilestone={isMilestone} isActionItem={isActionItem} />;
   return null;
 }

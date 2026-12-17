@@ -1,3 +1,5 @@
+import { localStorage } from "./platform/runtime.js";
+import { readBrowserDatabaseDiagnostics } from "./platform/runtime.js";
 import { DB_NAME, DB_VERSION, STORE_NAMES } from "./dbConstants.js";
 import { readRescueSnapshotSummary } from "./rescueSnapshot.js";
 
@@ -52,8 +54,7 @@ export async function getBrowserStorageInfo(storage = globalThis.navigator?.stor
 }
 
 export async function getStorageDiagnostics({ includeBrowserInfo = false } = {}) {
-  const { dbPromise, getDbLifecycleDiagnostics } = await import("./db.js");
-  const db = await dbPromise;
+  const { db, getDbLifecycleDiagnostics } = await readBrowserDatabaseDiagnostics();
   const recordCounts = {};
 
   for (const storeName of Object.values(STORE_NAMES)) {

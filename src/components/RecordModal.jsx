@@ -1,3 +1,4 @@
+import { desktopPilot } from "../platform/runtime.js";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { EVIDENCE_ROLES, EVIDENCE_TYPES, INCIDENT_LINK_TYPES } from "../domain/caseDomain.js";
 import { prepareRecordFormForSave, suggestEvidenceMetadataForForm } from "../domain/recordFormDomain.js";
@@ -902,6 +903,7 @@ export default function RecordModal({
                 Upload files that support this evidence item: images, PDFs, emails, or documents.
                 <input
                   type="file"
+                  disabled={desktopPilot}
                   multiple
                   className="hidden"
                   onChange={handleRecordFiles}
@@ -1759,6 +1761,7 @@ export default function RecordModal({
                   Upload attachments (images, PDFs, documents)
                   <input
                     type="file"
+                  disabled={desktopPilot}
                     multiple
                     className="hidden"
                     onChange={handleRecordFiles}

@@ -1,3 +1,4 @@
+import { localStorage } from "../../platform/runtime.js";
 export const CASE_NAVIGATION_ORDER_STORAGE_KEY = "toolstack.proveit.v1.caseNavigationOrder";
 
 export function normaliseCaseNavigationOrder(savedOrder, canonicalIds) {
@@ -10,7 +11,7 @@ export function normaliseCaseNavigationOrder(savedOrder, canonicalIds) {
   return [...preferredIds, ...availableIds.filter((id) => !preferredIds.includes(id))];
 }
 
-export function readCaseNavigationOrder(storage = globalThis.localStorage) {
+export function readCaseNavigationOrder(storage = localStorage) {
   try {
     const raw = storage?.getItem(CASE_NAVIGATION_ORDER_STORAGE_KEY);
     return raw ? JSON.parse(raw) : [];
@@ -19,7 +20,7 @@ export function readCaseNavigationOrder(storage = globalThis.localStorage) {
   }
 }
 
-export function saveCaseNavigationOrder(order, storage = globalThis.localStorage) {
+export function saveCaseNavigationOrder(order, storage = localStorage) {
   try {
     storage?.setItem(CASE_NAVIGATION_ORDER_STORAGE_KEY, JSON.stringify(order));
   } catch {
@@ -27,7 +28,7 @@ export function saveCaseNavigationOrder(order, storage = globalThis.localStorage
   }
 }
 
-export function resetCaseNavigationOrder(storage = globalThis.localStorage) {
+export function resetCaseNavigationOrder(storage = localStorage) {
   try {
     storage?.removeItem(CASE_NAVIGATION_ORDER_STORAGE_KEY);
   } catch {

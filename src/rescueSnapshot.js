@@ -1,3 +1,4 @@
+import { localStorage, desktopPilot } from "./platform/runtime.js";
 export const RESCUE_SNAPSHOT_STORAGE_KEY = "toolstack.proveit.v1.rescueSnapshot";
 export const RESCUE_SNAPSHOT_TYPE = "PROVEIT_RESCUE_SNAPSHOT";
 export const QUICK_CAPTURE_RESCUE_MAX_CHARS = 100000;
@@ -67,6 +68,7 @@ export function buildRescueSnapshot({
 }
 
 export function writeRescueSnapshot(input) {
+  if (desktopPilot) return null;
   const snapshot = buildRescueSnapshot(input);
   if (snapshot.caseCount === 0) return null;
   try {
@@ -79,6 +81,7 @@ export function writeRescueSnapshot(input) {
 }
 
 export function readRescueSnapshot() {
+  if (desktopPilot) return { available: false, corrupt: false };
   try {
     const saved = localStorage.getItem(RESCUE_SNAPSHOT_STORAGE_KEY);
     if (!saved) return { available: false, corrupt: false };

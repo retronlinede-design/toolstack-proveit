@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { trustedPilotSender } from "../../pilot/security.mjs";
 import { CASE_URL, caseAssets, configureCaseSession, installCaseHandlers, caseError } from "./caseViewSecurity.mjs";
+import { installFullHandlers } from "./fullAppSecurity.mjs";
 import { createSecureDesktopController } from "./controller.mjs";
 import { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, installSecureHandlers, restrictPilotContents, restrictPilotSession } from "./security.mjs";
 
@@ -18,27 +19,32 @@ app.setPath("sessionData", profile);
 app.setName("ProveIt Secure Workspace — Synthetic Pilot");
 let window, viewer, controller, removeHandlers, removeCaseHandlers, caseActive = false, stopping = false, stopped = false;
 const OPEN_CASE = "proveit-secure-pilot:openCaseView";
-let viewSession;
-async function openCaseView(event, ...args) {
+const OPEN_FULL = "proveit-secure-pilot:openFullApp";
+const viewSessions = new Map();
+async function openCaseView(event, full, ...args) {
   if (!trustedPilotSender(event, window.webContents) || args.length || caseActive || stopping) return { error: "Rejected case request." };
   caseActive = true;
   try {
     // Check build before changing the test vault.
+    const folder = full ? "full-app" : "case-view";
+    let viewSession = viewSessions.get(folder);
     if (!viewSession) {
-      const assets = caseAssets(fileURLToPath(new URL("case-view/dist/", import.meta.url)));
-      viewSession = session.fromPartition("proveit-generated-case-view", { cache: false });
+      const assets = caseAssets(fileURLToPath(new URL(folder + "/dist/", import.meta.url)));
+      viewSession = session.fromPartition("proveit-generated-" + folder, { cache: false });
       configureCaseSession(viewSession, assets);
+      viewSessions.set(folder,viewSession);
     }
-    await controller.caseView("prepare");
+    if (full) await controller.fullView("prepare");
+    else await controller.caseView("prepare");
     if (stopping || window.isDestroyed()) throw new Error("Session closing.");
     viewer = new BrowserWindow({ parent: window, modal: true, title: "ProveIt · Generated case file", width: 1200, height: 850,
       minWidth: 720, minHeight: 600, backgroundColor: "#07111f", show: false,
-      webPreferences: { session: viewSession, preload: fileURLToPath(new URL("case-view/preload.cjs", import.meta.url)),
+      webPreferences: { session: viewSession, preload: fileURLToPath(new URL(folder + "/preload.cjs", import.meta.url)),
         sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
         webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, devTools: false, navigateOnDragDrop: false, spellcheck: false } });
     viewer.removeMenu();
     restrictPilotContents(viewer.webContents);
-    removeCaseHandlers = installCaseHandlers(ipcMain, viewer.webContents, controller);
+    removeCaseHandlers = full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
     const closed = new Promise(resolve => viewer.once("closed", resolve));
     let loaded = false;
     viewer.webContents.on("did-finish-load", () => { if (loaded) app.quit(); loaded = true; });
@@ -84,7 +90,8 @@ async function start() {
   window.removeMenu();
   restrictPilotContents(window.webContents);
   removeHandlers = installSecureHandlers(ipcMain, window.webContents, controller, () => !caseActive);
-  ipcMain.handle(OPEN_CASE, openCaseView);
+  ipcMain.handle(OPEN_CASE, (event,...args)=>openCaseView(event,false,...args));
+  ipcMain.handle(OPEN_FULL, (event,...args)=>openCaseView(event,true,...args));
   // Close the decrypted session if the renderer terminates or reloads. Quit
   // rather than leave a background unlocked vault. Initial navigation excluded.
   window.webContents.on("render-process-gone", () => app.quit());
@@ -101,6 +108,7 @@ app.on("before-quit", event => {
   stopping = true;
   removeHandlers?.();
   ipcMain.removeHandler(OPEN_CASE);
+  ipcMain.removeHandler(OPEN_FULL);
   removeCaseHandlers?.();
   if (viewer && !viewer.isDestroyed()) viewer.destroy();
   (controller?.close() || Promise.resolve()).catch(() => { process.exitCode = 1; }).finally(() => { stopped = true; app.quit(); });

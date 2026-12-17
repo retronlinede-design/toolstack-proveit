@@ -41,3 +41,28 @@ Then use the 06A launch command above. Unlock a test vault, select **Open case f
 - Close the case window, lock, and unlock again; open the case file and verify the edited title remains and preview still works. Close it and use Copy test result to share the generated title and revision (never copy credentials).
 - The generated case renderer runs in its own in-memory session with a distinct local protocol, fixed asset map, no network/permissions/downloads, and only snapshot, single-original, and single-incident edit IPC. It has no direct IndexedDB, generic case write, browser App, or key access. The old browser storage label is retained for browser cards, but desktop cards identify the encrypted storage.
 - Only generated titles are accepted. No live migration, general CRUD, mobile sync, full application shell, production packaging, or visual Windows sign-off yet.
+
+## STORAGE-07A — Full ProveIt interface integration
+The new **Open ProveIt test app** button launches the existing React App (dashboard,
+case navigation, actual record editors) in another restricted in-memory Electron
+session. Build both separate renderer bundles before launching:
+```powershell
+npm ci --ignore-scripts --no-audit --no-fund
+npm ci --prefix desktop/security-pilot --ignore-scripts --no-audit --no-fund
+npm run build -- --config desktop/security-pilot/secure-desktop/case-view/vite.config.mjs
+npm run build -- --config desktop/security-pilot/secure-desktop/full-app/vite.config.mjs
+npm exec --yes --package=electron@45.7.0 -- electron desktop/security-pilot/secure-desktop/main.mjs
+```
+Only disposable test values. Opening this generated test app prepares/canonicalizes
+the synthetic 06A/06B case once; original references and record IDs are checked.
+Actual App record form saves now go through the native domain upsert with exact case
+ID, existing record ID, record type and revision. Generated/Test titles only. Create
+an incident, create a linked evidence note, edit it and check the existing original
+preview. Close the full app, lock, unlock, reopen and check both new records; then
+close and create/verify a backup from the secure dashboard. Copy test result.
+Generic case writes, case/record deletion, imports, file uploads, browser backups,
+and other mutations are not enabled. Existing files are read-only and original
+bytes are verified. No browser storage fallback, no plaintext rescue snapshot.
+Folders and current navigation are seeded from the vault; navigation/layout
+changes are in memory for now. Production directory, full data migration,
+durable workspace metadata, broader writes and full security review remain gated.

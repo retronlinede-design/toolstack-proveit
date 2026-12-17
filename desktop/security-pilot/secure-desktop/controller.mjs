@@ -9,6 +9,7 @@ import { assert, createKeyEnvelopes, unlockEnvelope } from "../securityPrimitive
 import { DB, PASSWORD, RECOVERY, READY, MARKER, PREFIX, regularFile, writeExclusive, createBundle, verifyBundle, restoreCheck } from "./bundles.mjs";
 
 const READY_FORMAT = "PROVEIT-06A-SYNTHETIC-READY-v1";
+import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
 import { CASE_ID, RECORD_ID, TITLES, executeCaseAction, validateCaseArgs } from "./caseWorkspace.mjs";
 const MARKER_TEXT = "PROVEIT SYNTHETIC ENCRYPTED WORKSPACE ONLY v1\n";
 const MAX_INCIDENTS = 20;
@@ -71,7 +72,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     const fixture = item?.incidents?.find(x => x.id === RECORD_ID);
     return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: item?.incidents?.length || 0,
       ...(fixture && TITLES.includes(fixture.title) ? { caseView: { generatedTitle: fixture.title, evidenceCount: item?.evidence?.length || 0 } } : {}),
-      originalCount: info.imageCount, revision: item?.revision || 0, missingReferences: info.currentMissingReferences,
+      originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: item?.evidence?.length || 0, missingReferences: info.currentMissingReferences,
       canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
       backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, bytes: backup.bytes ?? null } : null,
       restored: restored || null };
@@ -220,5 +221,12 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       return executeCaseAction(vault, action, ...args);
     });
   }
-  return Object.freeze({ execute, caseView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; lock(); } });
+  function fullView(action,...args) {
+    return serial(async () => {
+      requireUnlocked();
+      validateFullArgs(action,args);
+      return executeFullAction(vault,action,...args);
+    });
+  }
+  return Object.freeze({ execute, caseView, fullView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; lock(); } });
 }

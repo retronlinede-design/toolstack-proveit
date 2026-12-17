@@ -1,0 +1,9 @@
+const { contextBridge, ipcRenderer } = require("electron");
+if (process.isMainFrame) {
+  const invoke = (action, ...args) => ipcRenderer.invoke("proveit-generated-full:" + action, ...args);
+  contextBridge.exposeInMainWorld("proveitFullApp", Object.freeze({
+    snapshot: () => invoke("snapshot"),
+    original: id => invoke("original", id),
+    record: payload => invoke("record", payload),
+  }));
+}

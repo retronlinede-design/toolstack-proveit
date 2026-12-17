@@ -12,6 +12,7 @@ if (process.isMainFrame) {
     lock: () => invoke("lock"),
     saveSample: () => invoke("saveSample"),
     openCaseView: () => invoke("openCaseView"),
+    openFullApp: () => invoke("openFullApp"),
     checkpoint: () => invoke("checkpoint"),
     verifyBackup: () => invoke("verifyBackup"),
     restorePassword: password => invoke("restorePassword", password),
