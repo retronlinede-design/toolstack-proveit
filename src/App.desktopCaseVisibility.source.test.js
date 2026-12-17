@@ -10,3 +10,9 @@ test("desktop Home defaults to all cases and hydrates cases and folders together
   assert.match(app,/setCaseFolders\(desktopSnapshot.workspace.folders.map\(normalizeCaseFolder\)/);
   assert.match(app,/onClick=\{\(\) => toggleFolderView\("all"\)\}/);
 });
+
+test("failed real case load exposes copy-safe in-app diagnostic without raw error logging",()=>{
+  assert.match(app,/desktopPilot \? caseLoadDiagnostic\(phase, error, receivedCount, ordinal\) : true/);
+  assert.match(app,/if \(!desktopPilot\) console.error\("Failed to load cases", error\)/);
+  assert.match(app,/Diagnostic: \{caseLoadError\}/);
+});

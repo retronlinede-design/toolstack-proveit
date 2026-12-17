@@ -1,4 +1,5 @@
 import { localStorage, sessionStorage, desktopPilot, desktopReadOnly, readDiagnosticImages, readPilotWorkspace, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
+import { caseLoadDiagnostic } from "./domain/caseLoadDiagnostic.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
 import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
@@ -2652,34 +2653,48 @@ export default function ProveItApp() {
     let mounted = true;
     
     async function loadCases() {
+      let phase = "SNAPSHOT", receivedCount = 0, ordinal = 0;
       try {
         const desktopSnapshot = desktopPilot ? await readPilotWorkspace() : null;
+        phase = "CASE_LIST";
         const loadedCases = desktopSnapshot ? desktopSnapshot.cases : await getAllCases();
+        receivedCount = Array.isArray(loadedCases) ? loadedCases.length : 0;
         if (mounted) {
+          phase = "FOLDERS";
           if (desktopSnapshot) {
             setCaseFolders(desktopSnapshot.workspace.folders.map(normalizeCaseFolder).filter(Boolean));
           }
+          phase = "SORT";
           // Sort newest first using updatedAt or createdAt
           loadedCases.sort((a, b) => {
             const dateA = new Date(a.updatedAt || a.createdAt || 0);
             const dateB = new Date(b.updatedAt || b.createdAt || 0);
             return dateB - dateA;
           });
+          phase = "METADATA";
           const metadataStore = readSequenceGroupMetaStore();
+          phase = "VALIDATION";
           const validStoredCases = loadedCases.filter((caseItem) => validateStoredCaseForNormalization(caseItem).ok);
           const rejectedStoredCases = loadedCases.filter((caseItem) => !validateStoredCaseForNormalization(caseItem).ok);
           if (desktopPilot && rejectedStoredCases.length) throw new Error("Stored case structure could not be displayed; no data was changed.");
-          const normalized = validStoredCases.map((caseItem) => normalizeStoredCase(caseItem, {
-            sequenceGroupMeta: getSequenceGroupMetaForCase(caseItem.id, metadataStore),
-          }));
+          phase = "NORMALIZATION";
+          const normalized = validStoredCases.map((caseItem, index) => {
+            ordinal = index + 1;
+            return normalizeStoredCase(caseItem, {
+              sequenceGroupMeta: getSequenceGroupMetaForCase(caseItem.id, metadataStore),
+            });
+          });
+          phase = "PUBLISH";
+          ordinal = 0;
           if (!desktopPilot) await Promise.all(normalized.filter((caseItem, index) => caseItem !== validStoredCases[index]).map(saveCase));
           setCases(normalized);
           if (rejectedStoredCases.length) showAppNotice("warning", `${rejectedStoredCases.length} stored case${rejectedStoredCases.length === 1 ? " was" : "s were"} skipped because its structure is unsupported or malformed.`);
         }
       } catch (error) {
-        console.error("Failed to load cases", error);
+        const diagnostic = desktopPilot ? caseLoadDiagnostic(phase, error, receivedCount, ordinal) : true;
+        if (!desktopPilot) console.error("Failed to load cases", error);
         if (mounted) {
-          setCaseLoadError(true);
+          setCaseLoadError(diagnostic);
           showAppNotice("error", "Could not load saved cases.");
         }
       } finally {
@@ -5152,7 +5167,10 @@ const handleRecordFiles = async (event) => {
         {loadingCases ? (
           <div className="p-8 text-center text-neutral-500">Loading cases...</div>
         ) : desktopPilot && caseLoadError ? (
-          <div role="alert" className="rounded-xl border border-red-500 bg-red-950 p-4 text-red-100">Saved cases could not be loaded. Close this window and check the saved case list on the secure dashboard. Do not create replacement cases.</div>
+          <div role="alert" className="rounded-xl border border-red-500 bg-red-950 p-4 text-red-100">
+            <p>Saved cases could not be displayed. No case data was changed. Do not create replacement cases.</p>
+            <p className="mt-2 select-text break-all font-mono text-sm">Diagnostic: {caseLoadError}</p>
+          </div>
         ) : cases.length === 0 ? (
           renderEmptyState()
         ) : selectedCaseRequiresPin ? (

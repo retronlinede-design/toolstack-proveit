@@ -34,5 +34,5 @@ test("declared-complete full backups require every binary before the atomic save
 test("AUDIT-008: startup filters malformed stored cases before normalization and rewrite", () => {
   assert.match(source, /validateStoredCaseForNormalization\(caseItem\)\.ok/);
   assert.match(source, /const validStoredCases = loadedCases\.filter/);
-  assert.match(source, /validStoredCases\.map\(\(caseItem\) => normalizeStoredCase/);
+  assert.match(source, /validStoredCases\.map\(\(caseItem, index\) => \{[\s\S]*?return normalizeStoredCase/);
 });
