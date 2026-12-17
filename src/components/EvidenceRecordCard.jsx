@@ -74,6 +74,8 @@ export default function EvidenceRecordCard({
   onConvertRecord,
   deleteRecord,
   openLinkedRecord,
+  readOnly = false,
+  attachmentStorageLabel = "IndexedDB",
   showTypeBadge = false,
   isMilestone = false,
   isActionItem = false,
@@ -132,8 +134,8 @@ export default function EvidenceRecordCard({
     </>}
     actions={<RecordActions className="grid grid-cols-2 gap-1 sm:min-w-44" actions={[
       { key: "open", label: "Open", variant: "primary", onClick: () => openEditRecordModal("evidence", item) },
-      { key: "convert", label: "Convert", variant: "secondary", onClick: () => onConvertRecord?.("evidence", item) },
-      { key: "delete", label: "Delete", variant: "danger", onClick: () => deleteRecord("evidence", item.id) },
+      { key: "convert", label: "Convert", variant: "secondary", hidden: readOnly, onClick: () => onConvertRecord?.("evidence", item) },
+      { key: "delete", label: "Delete", variant: "danger", hidden: readOnly, onClick: () => deleteRecord("evidence", item.id) },
     ]} />}
     metadata={<RecordMetadataRow items={[
       { key: "availability", render: <span className="case-file-evidence-availability flex flex-wrap gap-1.5"><RecordBadge variant={localAttachmentCount ? "verification-partial" : "status-neutral"}>LOCAL ATTACHMENT RECORDS: {localAttachmentCount}</RecordBadge><RecordBadge variant={declaredDigital ? "verification-partial" : "status-neutral"}>DECLARED DIGITAL: {declaredDigital ? "YES" : "NO"}</RecordBadge><RecordBadge variant={declaredPhysical ? "status-warning" : "status-neutral"}>PHYSICAL: {declaredPhysical ? "DECLARED" : "NOT DECLARED"}</RecordBadge></span> },
@@ -165,7 +167,7 @@ export default function EvidenceRecordCard({
           { key: "review-notes", label: "Review notes", value: item.reviewNotes || "None recorded" },
         ]} />
         <section className="case-file-evidence-availability-notes" aria-label="Evidence availability">
-          <p><strong>Stored attachment:</strong> {localAttachmentCount ? `${localAttachmentCount} local attachment record${localAttachmentCount === 1 ? "" : "s"} reference IndexedDB storage; preview checks file data when opened.` : "No local attachment record."}</p>
+          <p><strong>Stored attachment:</strong> {localAttachmentCount ? `${localAttachmentCount} local attachment record${localAttachmentCount === 1 ? "" : "s"} reference ${attachmentStorageLabel} storage; preview checks file data when opened.` : "No local attachment record."}</p>
           <p><strong>Declared digital availability:</strong> {declaredDigital ? "Recorded as available digitally; this is a declaration and does not verify a locally stored file." : "Not declared."}</p>
           <p><strong>Physical evidence:</strong> {declaredPhysical ? `${item.availability?.physical?.location || "Original/copy declared; no physical location recorded."}` : "No original or copy declared."}</p>
           <p><strong>Advisory external locations:</strong> {externalLocationCount ? `${externalLocationCount} recorded reference${externalLocationCount === 1 ? "" : "s"}; ProveIt does not open or verify these locations.` : "None recorded."}</p>

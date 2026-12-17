@@ -25,12 +25,12 @@ export function safeError(error) {
   const code = error instanceof PilotError && Object.hasOwn(ERRORS, error.code) ? error.code : "CHECK_FAILED";
   return { error: code === "CHECK_FAILED" ? "Synthetic operation failed. Existing work was not replaced." : ERRORS[code], code };
 }
-export function installSecureHandlers(ipcMain, contents, controller) {
+export function installSecureHandlers(ipcMain, contents, controller, canInvoke = () => true) {
   const channels = [];
   for (const action of Object.keys(ACTIONS)) {
     const channel = CHANNEL_PREFIX + action;
     ipcMain.handle(channel, async (event, ...args) => {
-      if (!trustedPilotSender(event, contents)) return { error: "Rejected request.", code: "REJECTED_SENDER" };
+      if (!trustedPilotSender(event, contents) || !canInvoke()) return { error: "Rejected request.", code: "REJECTED_SENDER" };
       try { validateArgs(action, args); return await controller.execute(action, ...args); }
       catch (error) { return safeError(error); }
     });

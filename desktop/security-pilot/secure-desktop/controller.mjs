@@ -9,7 +9,7 @@ import { assert, createKeyEnvelopes, unlockEnvelope } from "../securityPrimitive
 import { DB, PASSWORD, RECOVERY, READY, MARKER, PREFIX, regularFile, writeExclusive, createBundle, verifyBundle, restoreCheck } from "./bundles.mjs";
 
 const READY_FORMAT = "PROVEIT-06A-SYNTHETIC-READY-v1";
-const CASE_ID = "generated-06a-case";
+import { CASE_ID, RECORD_ID, TITLES, executeCaseAction, validateCaseArgs } from "./caseWorkspace.mjs";
 const MARKER_TEXT = "PROVEIT SYNTHETIC ENCRYPTED WORKSPACE ONLY v1\n";
 const MAX_INCIDENTS = 20;
 export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
@@ -68,7 +68,9 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     if (!vault || recoveryPending) return base;
     const info = vault.verify();
     const [item] = await vault.repository.getAllCases();
+    const fixture = item?.incidents?.find(x => x.id === RECORD_ID);
     return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: item?.incidents?.length || 0,
+      ...(fixture && TITLES.includes(fixture.title) ? { caseView: { generatedTitle: fixture.title, evidenceCount: item?.evidence?.length || 0 } } : {}),
       originalCount: info.imageCount, revision: item?.revision || 0, missingReferences: info.currentMissingReferences,
       canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
       backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, bytes: backup.bytes ?? null } : null,
@@ -199,13 +201,24 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     },
   };
 
-  function execute(action, ...args) {
+  function serial(work) {
     if (closing || busy) return Promise.reject(new PilotError("BUSY"));
-    try { validateArgs(action, args); } catch (error) { return Promise.reject(error); }
     busy = true;
-    const result = Promise.resolve().then(() => handlers[action](...args)).finally(() => { busy = false; });
+    const result = Promise.resolve().then(work).finally(() => { busy = false; });
     activeWork = result.catch(() => {});
     return result;
   }
-  return Object.freeze({ execute, async close() { closing = true; await activeWork; lock(); } });
+  function execute(action, ...args) {
+    if (closing || busy) return Promise.reject(new PilotError("BUSY"));
+    try { validateArgs(action, args); } catch (error) { return Promise.reject(error); }
+    return serial(() => handlers[action](...args));
+  }
+  function caseView(action, ...args) {
+    return serial(async () => {
+      requireUnlocked();
+      validateCaseArgs(action, args);
+      return executeCaseAction(vault, action, ...args);
+    });
+  }
+  return Object.freeze({ execute, caseView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; lock(); } });
 }

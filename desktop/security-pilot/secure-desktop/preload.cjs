@@ -11,6 +11,7 @@ if (process.isMainFrame) {
     unlockRecovery: identity => invoke("unlockRecovery", identity),
     lock: () => invoke("lock"),
     saveSample: () => invoke("saveSample"),
+    openCaseView: () => invoke("openCaseView"),
     checkpoint: () => invoke("checkpoint"),
     verifyBackup: () => invoke("verifyBackup"),
     restorePassword: password => invoke("restorePassword", password),

@@ -28,3 +28,16 @@ Or use the pinned Electron runtime in Node mode for the automated test (not the 
 - No production data. Auto-lock on idle/suspend, robust concurrent-process/OS lock and power-loss tests, safe external backup selection, key lifecycle, data migration, production packaging/signing/dependency review and the integration with the actual React application remain gated. Desktop visual Windows acceptance still required.
 
 Security guidance: https://www.electronjs.org/docs/latest/tutorial/security and https://www.electronjs.org/docs/latest/tutorial/context-isolation .
+
+## STORAGE-06B — Generated React case file
+Before launching the pilot, install the root UI dependencies and build its isolated case bundle:
+```powershell
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build -- --config desktop/security-pilot/secure-desktop/case-view/vite.config.mjs
+```
+Then use the 06A launch command above. Unlock a test vault, select **Open case file**, and the pilot atomically appends a generated incident, linked evidence and an original once. It preserves any existing generated samples. On subsequent opening it reads the existing case without writing.
+- Browse Overview, Incidents, Evidence and Timeline; the original ProveIt incident and evidence cards are reused with destructive actions hidden.
+- In Incidents, open **Generated delivery incident**, select **Generated delivery incident — reviewed**, and click Save incident. Look for an advanced case revision. In Evidence, open **Generated observation file** and preview the attached text file; its bytes and SHA-256 are verified by the main process. Review the linked incident.
+- Close the case window, lock, and unlock again; open the case file and verify the edited title remains and preview still works. Close it and use Copy test result to share the generated title and revision (never copy credentials).
+- The generated case renderer runs in its own in-memory session with a distinct local protocol, fixed asset map, no network/permissions/downloads, and only snapshot, single-original, and single-incident edit IPC. It has no direct IndexedDB, generic case write, browser App, or key access. The old browser storage label is retained for browser cards, but desktop cards identify the encrypted storage.
+- Only generated titles are accepted. No live migration, general CRUD, mobile sync, full application shell, production packaging, or visual Windows sign-off yet.

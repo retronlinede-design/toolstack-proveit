@@ -51,6 +51,7 @@ export default function IncidentRecordCard({
   onConvertRecord,
   deleteRecord,
   openLinkedRecord,
+  readOnly = false,
   showTypeBadge = false,
   isTimeline = false,
   isMilestone = false,
@@ -104,8 +105,8 @@ export default function IncidentRecordCard({
       </>}
       actions={<RecordActions className="case-file-incident-actions grid grid-cols-2 gap-1 sm:min-w-44" actions={[
         { key: "open", label: "Open", "aria-label": `Open ${incidentTitle}`, variant: "primary", onClick: () => openEditRecordModal("incidents", item) },
-        { key: "convert", label: "Convert", "aria-label": `Convert ${incidentTitle}`, variant: "secondary", onClick: () => onConvertRecord?.("incidents", item) },
-        { key: "delete", label: "Delete", "aria-label": `Delete ${incidentTitle}`, variant: "danger", onClick: () => deleteRecord("incidents", item.id) },
+        { key: "convert", label: "Convert", "aria-label": `Convert ${incidentTitle}`, variant: "secondary", hidden: readOnly, onClick: () => onConvertRecord?.("incidents", item) },
+        { key: "delete", label: "Delete", "aria-label": `Delete ${incidentTitle}`, variant: "danger", hidden: readOnly, onClick: () => deleteRecord("incidents", item.id) },
       ]} />}
       metadata={<RecordMetadataRow items={[
         { key: "incident-date", label: "Date", value: item.eventDate || item.date },
