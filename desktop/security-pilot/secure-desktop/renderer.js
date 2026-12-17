@@ -10,13 +10,14 @@ function message(text, error = false) {
   document.querySelector(".result").dataset.busy = String(busy);
 }
 function clearCredentials() {
-  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential"]) $(id).value = "";
+  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential"]) $(id).value = "";
 }
 function syncControls() {
   document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
   $("acknowledge").disabled = busy || !$("recoverySaved").checked || !$("recoveryKey").value;
   document.querySelector('[data-action="saveSample"]').disabled = busy || !model.canSave;
-  document.querySelector('[data-action="checkpoint"]').disabled = busy || !model.caseCount || model.missingReferences !== 0;
+  for(const action of ["checkpoint","makeDurable","externalBackup"]) document.querySelector('[data-action="'+action+'"]').disabled = busy || !model.caseCount || model.missingReferences !== 0;
+  document.querySelector('[data-action="makeDurable"]').disabled ||= model.placement==="durable";
   document.querySelector('[data-action="verifyBackup"]').disabled = busy || !model.backup;
   for (const el of $("restoreForm").querySelectorAll("button,input,select")) el.disabled = busy || !model.backup;
 }
@@ -35,10 +36,12 @@ function render(result) {
     $("recoveryKey").value = recoveryKey;
     $("recoverySaved").checked = false;
   }
-  if (state === "locked") $("lockedName").textContent = model.workspace || "";
+  if (state === "locked") $("lockedName").textContent = model.workspacePath || model.workspace || "";
   else $("lockedName").textContent = "";
   if (state === "unlocked") {
-    $("workspaceName").textContent = model.workspace;
+    $("workspaceName").textContent = model.workspacePath || model.workspace;
+    $("workspacePlacement").textContent = model.placement==="durable"?"Permanent generated workspace":"Temporary generated workspace";
+    $("backupPath").textContent = model.backupPath || "";
     for (const name of ["caseCount", "incidentCount", "originalCount", "revision"]) $(name).textContent = String(model[name]);
     $("verified").textContent = model.encrypted && model.verified ? "Encrypted database verified" : "Verification unavailable";
     $("missing").textContent = model.missingReferences === 0 ? "No missing originals" : model.missingReferences + " missing originals";
@@ -53,6 +56,8 @@ function render(result) {
     $("restoreState").textContent = model.restored?.verified ? "Passed using " + model.restored.method + " · restored case revision " + model.restored.revision + " · active revision " + model.revision : "";
   } else {
     $("workspaceName").textContent = "";
+    $("workspacePlacement").textContent = "";
+    $("backupPath").textContent = "";
     $("savedCases").replaceChildren();
     for (const name of ["caseCount", "incidentCount", "originalCount", "revision"]) $(name).textContent = "—";
     for (const name of ["verified", "missing", "backupState", "restoreState"]) $(name).textContent = "";
@@ -65,7 +70,7 @@ function unavailable() {
   $("savedCases").replaceChildren();
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
-  for (const name of ["workspaceName","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";
+  for (const name of ["workspaceName","workspacePlacement","backupPath","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";
   clearCredentials();
   model = { state: "locked" };
   $("state").textContent = "Unavailable";
@@ -112,7 +117,13 @@ $("restoreForm").addEventListener("submit", event => {
   $("restoreCredential").value = "";
   run($("restoreMethod").value === "recovery" ? "restoreRecovery" : "restorePassword", value);
 });
-for (const prefix of ["unlock", "restore"]) $(prefix + "Method").addEventListener("change", () => {
+$("portableForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const value=$("portableCredential").value;
+  $("portableCredential").value="";
+  run($("portableMethod").value==="recovery"?"recoverPortableRecovery":"recoverPortablePassword",value);
+});
+for (const prefix of ["unlock", "restore", "portable"]) $(prefix + "Method").addEventListener("change", () => {
   $(prefix + "Credential").value = "";
   $(prefix + "Label").textContent = $(prefix + "Method").value === "recovery" ? "Test recovery key" : "Test passphrase";
 });

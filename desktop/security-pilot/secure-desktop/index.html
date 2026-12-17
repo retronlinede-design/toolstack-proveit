@@ -20,8 +20,12 @@
             <button type="submit" class="primary">Create encrypted workspace</button>
           </form>
         </article>
-        <article class="card"><h2>Open a test workspace</h2><p>Choose a previously created test workspace folder from the temporary directory.</p><button data-action="choose">Choose workspace</button></article>
+        <article class="card"><h2>Open a test workspace</h2><p>Choose a previously created temporary or permanent generated workspace folder.</p><button data-action="choose">Choose workspace</button></article>
       </div>
+      <article class="card"><h2>Recover from a separate encrypted backup</h2><p>Creates a new generated workspace without needing the original. Never replaces existing data.</p>
+        <form id="portableForm"><label for="portableMethod">Recover using</label><select id="portableMethod"><option value="password">Test passphrase</option><option value="recovery">Test recovery key</option></select>
+        <label id="portableLabel" for="portableCredential">Test passphrase</label><input id="portableCredential" type="password" maxlength="160" autocomplete="off" required><button type="submit">Recover to new folder</button></form>
+      </article>
     </section>
     <section id="recovery" hidden>
       <div class="intro"><h1>Save your recovery key</h1><p>This test key can unlock your vault independently of its test password.</p></div>
@@ -42,15 +46,17 @@
       </article>
     </section>
     <section id="unlocked" hidden>
-      <div class="heading"><div><h1>Your secure workspace</h1><p id="workspaceName" class="path"></p></div><button data-action="lock">Lock workspace</button></div>
+      <div class="heading"><div><h1>Your secure workspace</h1><p id="workspaceName" class="path"></p><p id="workspacePlacement"></p></div><button data-action="lock">Lock workspace</button></div>
       <div class="health"><span id="verified">Database verified</span><span id="missing"></span></div>
       <section class="metrics" aria-label="Storage summary"><div><span>Cases</span><strong id="caseCount">—</strong></div><div><span>Incidents</span><strong id="incidentCount">—</strong></div><div><span>Original files</span><strong id="originalCount">—</strong></div><div><span>Sample case revision</span><strong id="revision">—</strong></div></section>
+      <article class="card"><h2>Permanent test storage</h2><p>Create a verified encrypted copy in a folder you choose outside temporary storage. The existing vault remains intact. Unlock the new copy using the same test credential.</p><button data-action="makeDurable">Copy to permanent folder</button></article>
       <article class="card"><h2>Saved cases in this encrypted workspace</h2><ul id="savedCases"></ul></article>
       <article class="card"><h2>Full ProveIt test application</h2><div class="action"><div><strong>Open the existing application interface</strong><p>Create and edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger. Select generated sample files only. No live cases.</p></div><button data-action="openFullApp" class="primary">Open ProveIt test app</button></div></article>
       <article class="card"><h2>Original generated case (legacy test)</h2><div class="action"><div><strong>Open the generated ProveIt case</strong><p>Browse incident and evidence cards, edit a generated title and verify an original.</p></div><button data-action="openCaseView" class="primary">Open sample only</button></div></article>
       <article class="card"><h2>Test capture</h2><div class="action"><div><strong>Save a generated incident</strong><p>Commit a record and its original together.</p></div><button data-action="saveSample" class="primary">Save sample</button></div></article>
       <article class="card"><h2>Backup &amp; recovery</h2>
         <div class="action"><div><strong>Encrypted checkpoint</strong><p id="backupState">No checkpoint created yet.</p></div><button data-action="checkpoint">Create backup</button></div>
+        <div class="action"><div><strong>Separate encrypted backup</strong><p id="backupPath"></p><p>Choose another folder, preferably on another drive. Existing generations are preserved.</p></div><button data-action="externalBackup">Create separate backup</button></div>
         <div class="action"><div><strong>Verify saved backup</strong><p>Check ciphertext and database integrity.</p></div><button data-action="verifyBackup">Verify backup</button></div>
         <form id="restoreForm" class="restore"><strong>Test an independent restore</strong><p>Restore a separate temporary copy by unlocking its own key envelope. The active workspace stays untouched.</p>
           <div class="restore-fields"><div><label for="restoreMethod">Credential</label><select id="restoreMethod"><option value="password">Test passphrase</option><option value="recovery">Test recovery key</option></select></div><div><label for="restoreCredential" id="restoreLabel">Test passphrase</label><input id="restoreCredential" type="password" maxlength="160" autocomplete="off" required></div><button type="submit">Test restore</button></div>

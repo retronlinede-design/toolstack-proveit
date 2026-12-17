@@ -141,3 +141,38 @@ the secure dashboard, open the full ProveIt test app, click Home, and check All
 Cases. Do not create a replacement case or import real data. Copy the summary
 if any name differs or fails to appear. No vault migration or destructive action
 is part of this follow-up.
+
+## STORAGE-08A — Chosen permanent generated workspace and separate backup
+From the unlocked test workspace, use **Copy to permanent folder** and choose an
+existing folder outside the OS temporary directory and all generated vaults
+(e.g. a new folder under Documents). The native process creates a unique new
+generated vault below it, copies the encrypted checkpoint and both key envelopes,
+checks the complete logical digest, and only then marks the new copy ready.
+The previous workspace remains untouched. The pilot locks and points to the new
+copy; unlock with the same disposable credential. The location is displayed
+locally, omitted from Copy test result. Close and reopen the pilot, select the
+exact generated folder in the chosen permanent location, and unlock it.
+
+Use **Create separate backup** and choose a different folder (preferably on a
+different physical drive; the app verifies folder separation, not the physical
+device). It creates a new named generation containing only ciphertext, key
+envelopes and a hash manifest. It verifies an independently opened copy against
+the logical digest and keeps all earlier generations. Test restore still
+checks a separate temporary copy. Close and reopen the pilot, without selecting
+the active workspace. On the welcome screen use **Recover to new folder**:
+enter the disposable password or recovery key, choose the separate backup
+generation directory, then choose a recovery parent folder outside temporary
+storage. A new recovered workspace is created, verified and locked. Unlock it;
+all cases, folders, record revisions and original hashes must match the backup.
+Copy test result only, never send credentials or full local paths.
+
+The native provider can access only its original generated temporary workspace
+or an explicitly selected marked generated root; no arbitrary renderer supplied
+path is accepted. Recovery rejects bad credentials, damaged manifests, logical
+mismatch and non-generated case IDs/names. Failed creation removes only its own
+new incomplete destination. No existing workspace or older backup is overwritten.
+The copy shares the original encryption identity and credentials: treat the
+copies as branches, not as synchronized workspaces. Directory/device durability,
+concurrent-process protections, physical drive failure and Windows reboot
+acceptance, packaging, security review, real backup migration and genuine-file
+support remain gated. Do not select real case data yet.

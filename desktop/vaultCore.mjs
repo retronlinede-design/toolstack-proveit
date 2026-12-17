@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, writeFileSync, unlinkSync, linkSync, fsyncSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, basename, join, relative, resolve } from "node:path";
+import { dirname, basename, join, relative, resolve, isAbsolute } from "node:path";
 import { inspectAttachmentDataUrl, attachmentEntriesIn } from "../src/backup/attachmentIntegrity.js";
 import { verifySavedBackup } from "../src/backup/verifySavedBackup.js";
 import { buildAttachmentInventory, collectEmbeddedCaseImageIds } from "../src/storage/attachmentInventory.js";
@@ -46,12 +46,26 @@ export function createSyntheticVaultAdapter(provider) {
     if (mode !== provider.mode) throw new Error(`This prototype is restricted to explicit ${provider.mode} use.`);
     const temporary = realpathSync(tmpdir());
     const parent = realpathSync(dirname(resolve(path)));
-    const rel = relative(temporary, parent);
-    const component = rel.split(/[\\/]/)[0];
-    if (!component?.startsWith(ROOT_PREFIX) || rel.startsWith("..") || !component) {
-      throw new Error("The prototype refuses paths outside its synthetic temporary directory.");
+    const within = (base, child) => {
+      const rel = relative(base, child);
+      return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && resolve(base, rel) === child);
+    };
+    let root;
+    // A native caller may scope the encrypted provider to one explicitly
+    // selected generated workspace. No renderer path or global root expansion.
+    if (provider.workspaceRoot) {
+      root = realpathSync(provider.workspaceRoot);
+      if (root !== provider.workspaceRoot || !basename(root).startsWith(ROOT_PREFIX) || !within(root, parent)) {
+        throw new Error("The prototype refuses paths outside the selected synthetic workspace.");
+      }
+    } else {
+      const rel = relative(temporary, parent);
+      const component = rel.split(/[\\/]/)[0];
+      if (!component?.startsWith(ROOT_PREFIX) || rel.startsWith("..") || !component || !within(temporary, parent)) {
+        throw new Error("The prototype refuses paths outside its synthetic temporary directory.");
+      }
+      root = join(temporary, component);
     }
-    const root = join(temporary, component);
     if (!existsSync(join(root, MARKER)) || readFileSync(join(root, MARKER), "utf8") !== markerText) {
       throw new Error("Synthetic vault directory marker is missing.");
     }

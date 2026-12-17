@@ -1,24 +1,23 @@
 // Fixed generated records only. File selection is a trusted main-process callback.
 import { randomBytes, randomUUID } from "node:crypto";
 import { generateIdentity, identityToRecipient } from "age-encryption";
-import { lstatSync, realpathSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { lstatSync, realpathSync, readdirSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { createEncryptedWorkspaceAdapter, WORKSPACE_KEY_FORMAT } from "../encryptedWorkspaceProvider.mjs";
 import { assert, createKeyEnvelopes, unlockEnvelope } from "../securityPrimitives.mjs";
-import { DB, PASSWORD, RECOVERY, READY, MARKER, PREFIX, regularFile, writeExclusive, createBundle, verifyBundle, restoreCheck } from "./bundles.mjs";
+import { DB, PASSWORD, RECOVERY, READY, writeExclusive, createBundle, restoreCheck, copyPortableBundle, inspectPortableBundle, describe, logicalDigest } from "./bundles.mjs";
 
-const READY_FORMAT = "PROVEIT-06A-SYNTHETIC-READY-v1";
+import { READY_FORMAT, openPaths, checkDirectory, selectDestination, recoverDurableWorkspace } from "./durableWorkspace.mjs";
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
 import { readGeneratedCases } from "./generatedWorkspace.mjs";
 import { createAttachmentDraft, verifyGeneratedOriginal } from "./generatedAttachments.mjs";
 import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
 import { CASE_ID, RECORD_ID, TITLES, executeCaseAction, validateCaseArgs } from "./caseWorkspace.mjs";
-const MARKER_TEXT = "PROVEIT SYNTHETIC ENCRYPTED WORKSPACE ONLY v1\n";
 const MAX_INCIDENTS = 20;
 export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
   unlockPassword: 1, unlockRecovery: 1, lock: 0, saveSample: 0, checkpoint: 0,
-  verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0 });
+  verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0,
+  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1 });
 export class PilotError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
@@ -27,32 +26,10 @@ export function validateArgs(action, args) {
   requireState(Object.hasOwn(ACTIONS, action) && args.length === ACTIONS[action], "INVALID_REQUEST");
   if (ACTIONS[action] === 1) {
     const value = args[0];
-    const recovery = action === "unlockRecovery" || action === "restoreRecovery";
+    const recovery = action === "unlockRecovery" || action === "restoreRecovery" || action === "recoverPortableRecovery";
     requireState(typeof value === "string" && value.length <= 160 &&
       (recovery ? /^AGE-SECRET-KEY-1[0-9A-Z]{40,100}$/.test(value) : value.length >= 12 && !/[\x00-\x1f\x7f]/.test(value)), "INVALID_CREDENTIAL");
   }
-}
-function checkDirectory(dir) {
-  const stat = lstatSync(dir);
-  assert(stat.isDirectory() && !stat.isSymbolicLink() && realpathSync(dir) === dir, "Expected real synthetic directory.");
-}
-function openPaths(selected) {
-  const temp = realpathSync(tmpdir());
-  const root = realpathSync(selected);
-  requireState(root === join(temp, basename(root)) && dirname(root) === temp && basename(root).startsWith(PREFIX), "INVALID_WORKSPACE");
-  checkDirectory(root);
-  for (const name of [MARKER, READY, PASSWORD, RECOVERY, DB]) regularFile(join(root, name), name === DB ? 256 * 1024 * 1024 : 65_536);
-  assert(readFileSync(join(root, MARKER), "utf8") === MARKER_TEXT, "Wrong synthetic marker.");
-  assert(JSON.parse(readFileSync(join(root, READY), "utf8")).format === READY_FORMAT, "Workspace setup incomplete.");
-  const checkpointDirectory = join(root, "checkpoints");
-  checkDirectory(checkpointDirectory);
-  // Don't follow crafted sidecars when opening an existing SQLite workspace.
-  for (const suffix of ["-wal", "-shm", "-journal"]) {
-    const file = join(root, DB + suffix);
-    try { lstatSync(file); regularFile(file); }
-    catch (error) { if (error?.code !== "ENOENT") throw error; }
-  }
-  return { root, databasePath: join(root, DB), checkpointDirectory };
 }
 function checkpointCandidates(paths) {
   checkDirectory(paths.checkpointDirectory);
@@ -61,14 +38,14 @@ function checkpointCandidates(paths) {
     .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
     .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
 }
-export function createSecureDesktopController({ chooseDirectory = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
+export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
   const draft = createAttachmentDraft(chooseTestFiles);
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
-  let failedAttempts = 0, blockedUntil = 0;
+  let failedAttempts = 0, blockedUntil = 0, placementVerification = null;
 
   async function status(message = "") {
     const base = { syntheticOnly: true, state: vault ? (recoveryPending ? "recovery" : "unlocked") : paths ? "locked" : "welcome",
-      workspace: paths ? basename(paths.root) : null, message };
+      workspace: paths ? basename(paths.root) : null, workspacePath:paths?.root ?? null, placement:paths?.placement ?? null, message };
     // Locked status may never expose record counts, metadata, originals or keys.
     if (!vault || recoveryPending) return base;
     const info = vault.verify();
@@ -85,12 +62,12 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       const key = {"image/png":"image","application/pdf":"pdf","text/plain":"text","application/vnd.openxmlformats-officedocument.wordprocessingml.document":"word"}[verified.dataUrl.split(";")[0].slice(5)];
       if(key)sampleAttachments[key]++;
     }
-    return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: info.recordCounts.incidents,
+    return { ...base, placementVerification, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: info.recordCounts.incidents,
       ...(fixture && TITLES.includes(fixture.title) ? { caseView: { generatedTitle: fixture.title, evidenceCount: item?.evidence?.length || 0 } } : {}),
       sampleAttachments, originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: info.recordCounts.evidence,
       savedCases, recordCounts:info.recordCounts, folderCount:info.folderCount, workspaceRevision:info.workspaceRevision, caseRevisions:cases.map(c=>({id:c.id,revision:c.revision})), missingReferences: info.currentMissingReferences,
       canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
-      backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, workspaceRevision:backup.workspaceRevision ?? null, caseRevisions:backup.caseRevisions ?? null, bytes: backup.bytes ?? null } : null,
+      backupPath: backup?.path ?? null, backup: backup ? { location:backup.location || "workspace",verified: backup.verified === true, revision: backup.revision ?? null, workspaceRevision:backup.workspaceRevision ?? null, caseRevisions:backup.caseRevisions ?? null, bytes: backup.bytes ?? null } : null,
       restored: restored || null };
   }
   function lock() {
@@ -110,12 +87,12 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       paths = openPaths(paths.root);
       const envelope = "password" in credentials ? PASSWORD : RECOVERY;
       const payload = await unlockEnvelope(join(paths.root, envelope), credentials, WORKSPACE_KEY_FORMAT);
-      opened = createEncryptedWorkspaceAdapter(payload).open(paths.databasePath);
+      opened = createEncryptedWorkspaceAdapter(payload,{workspaceRoot:paths.root}).open(paths.databasePath);
       opened.verify(); // Fail closed on DB corruption before session unlock.
       await readGeneratedCases(opened);
       const latest = checkpointCandidates(paths)[0];
       vault = opened; opened = undefined; keyPayload = payload; failedAttempts = 0; blockedUntil = 0;
-      backup = latest ? { path: latest.path, verified: false } : undefined;
+      backup = latest ? { path: latest.path, verified: false, location:"workspace" } : undefined;
       restored = undefined;
       return status("Workspace unlocked.");
     } catch { opened?.close(); lock(); failedAttempts++; if (failedAttempts >= 3) { blockedUntil = Date.now() + 15_000; failedAttempts = 0; } throw new PilotError("UNLOCK_FAILED"); }
@@ -127,6 +104,21 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       restored = { ...(await restoreCheck({ path: backup.path, keyPayload, activeVault: vault, credentials })), method: "password" in credentials ? "password" : "recovery" };
       return status("Separate restore verified. Your active workspace was not replaced.");
     } catch { restored = undefined; throw new PilotError("RESTORE_FAILED"); }
+  }
+  async function recoverPortable(credentials) {
+    requireState(!vault,"LOCK_FIRST");
+    const selected=await chooseGeneration();
+    if(!selected)return status("No backup selected.");
+    const destination=await chooseDestination("recovery");
+    if(!destination)return status("No recovery destination selected.");
+    let parent;
+    try{parent=selectDestination(destination,paths?.root);}catch{throw new PilotError("INVALID_DESTINATION");}
+    try {
+      const result=await recoverDurableWorkspace({generation:realpathSync(selected),parent,credentials});
+      paths=result.paths;backup=undefined;restored=undefined;failedAttempts=0;blockedUntil=0;
+      placementVerification={kind:"independent-backup-recovery",logicalMatch:result.logicalMatch,caseCount:result.caseCount,originalCount:result.originalCount,workspaceRevision:result.workspaceRevision};
+      return status("Independent recovered workspace verified. Unlock the new copy; the backup and previous workspace are unchanged.");
+    }catch{throw new PilotError("RESTORE_FAILED");}
   }
   const handlers = {
     status: () => status(),
@@ -149,7 +141,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
           assert(check.vaultId === payload.vaultId && check.databaseKey === payload.databaseKey, "Key setup verification failed.");
         }
         writeExclusive(join(created.root, READY), JSON.stringify({ format: READY_FORMAT }));
-        paths = openPaths(created.root);
+        paths = openPaths(created.root); placementVerification=null;
         vault = initialized; initialized = undefined; keyPayload = payload; recoveryPending = true; backup = undefined; restored = undefined;
         return { ...(await status("Save the generated test recovery key before continuing.")), recoveryKey: identity };
       } catch (error) {
@@ -163,8 +155,9 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       requireState(!vault, "LOCK_FIRST");
       const selected = await chooseDirectory();
       if (!selected) return status("No workspace selected.");
-      const candidate = openPaths(selected);
-      paths = candidate; backup = undefined; restored = undefined; failedAttempts = 0; blockedUntil = 0;
+      let candidate;
+      try{candidate=openPaths(selected);}catch{throw new PilotError("INVALID_WORKSPACE");}
+      paths = candidate; placementVerification=null; backup = undefined; restored = undefined; failedAttempts = 0; blockedUntil = 0;
       return status("Test workspace selected. Unlock to verify.");
     },
     async acknowledge() {
@@ -196,24 +189,53 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     async checkpoint() {
       requireUnlocked();
       const generation = await createBundle(vault, paths, keyPayload);
-      backup = { ...generation, verified: true }; restored = undefined;
+      backup = { ...generation, verified: true, location:"workspace" }; restored = undefined;
       return status("Encrypted checkpoint created and verified.");
     },
     async verifyBackup() {
       requireUnlocked(); requireState(backup, "NO_BACKUP");
-      const revision = backup.revision ?? null;
-      const caseRevisions = backup.caseRevisions ?? null;
-      backup = { path: backup.path, verified: false }; restored = undefined;
-      const manifest = await verifyBundle(backup.path);
-      const verification = createEncryptedWorkspaceAdapter(keyPayload).verify(join(backup.path, DB));
-      backup = { path: backup.path, bytes: manifest.files[DB].size, verified: true, revision, caseRevisions, workspaceRevision: verification.workspaceRevision };
-      return status("Backup ciphertext and database integrity verified.");
+      const prior=backup;
+      backup={path:prior.path,location:prior.location,verified:false};restored=undefined;
+      const {checked,manifest}=await inspectPortableBundle(prior.path,keyPayload);
+      backup={...prior,verified:true,bytes:manifest.files[DB].size,workspaceRevision:checked.workspace.revision,
+        revision:checked.cases.find(c=>c.id===CASE_ID)?.revision ?? null,
+        caseRevisions:checked.cases.map(c=>({id:c.id,revision:c.revision}))};
+      return status("Backup ciphertext and logical database integrity verified.");
     },
+    async makeDurable() {
+      requireUnlocked(); requireState(paths.placement==="temporary","ALREADY_DURABLE");
+      const selected=await chooseDestination("workspace");
+      if(!selected)return status("No destination selected.");
+      let parent;
+      try{parent=selectDestination(selected,paths.root);}catch{throw new PilotError("INVALID_DESTINATION");}
+      const original=await describe(vault);
+      const generation=await createBundle(vault,paths,keyPayload);
+      const result=await recoverDurableWorkspace({generation:generation.path,parent,keyPayload});
+      assert(logicalDigest(await describe(vault))===logicalDigest(original),"Source changed during copy.");
+      lock(); paths=result.paths;
+      placementVerification={kind:"permanent-copy",logicalMatch:result.logicalMatch,caseCount:result.caseCount,originalCount:result.originalCount,workspaceRevision:result.workspaceRevision};
+      return status("Permanent generated copy verified. Original preserved. Unlock the new copy using the same test credential.");
+    },
+    async externalBackup() {
+      requireUnlocked();
+      const selected=await chooseDestination("backup");
+      if(!selected)return status("No backup destination selected.");
+      let parent;
+      try{parent=selectDestination(selected,paths.root);}catch{throw new PilotError("INVALID_DESTINATION");}
+      const generation=await createBundle(vault,paths,keyPayload);
+      const portable=await copyPortableBundle(generation.path,parent);
+      const {checked}=await inspectPortableBundle(portable.path,keyPayload);
+      assert(logicalDigest(checked)===logicalDigest(await describe(vault)),"External backup differs.");
+      backup={...generation,...portable,verified:true,location:"separate-folder"};restored=undefined;
+      return status("Separate encrypted backup copied and verified.");
+    },
+    recoverPortablePassword: password=>recoverPortable({password}),
+    recoverPortableRecovery: recoveryIdentity=>recoverPortable({recoveryIdentity}),
     restorePassword: password => doRestore({ password }),
     restoreRecovery: recoveryIdentity => doRestore({ recoveryIdentity }),
     async copySummary() {
       requireUnlocked();
-      const { workspace: _workspace, message: _message, ...summary } = await status();
+      const { workspace: _workspace, workspacePath: _workspacePath, backupPath: _backupPath, message: _message, ...summary } = await status();
       copyToClipboard(JSON.stringify(summary, null, 2));
       return status("Test summary copied. No credentials or file paths included.");
     },

@@ -82,8 +82,17 @@ async function start() {
         filters: [{name:"Generated test files",extensions:["png","pdf","txt","docx"]}] });
       return result.canceled ? [] : result.filePaths;
     },
+    chooseDestination: async purpose => {
+      const title=purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
+      const result=await dialog.showOpenDialog(window,{title,defaultPath:app.getPath("documents"),properties:["openDirectory","createDirectory"],buttonLabel:"Select folder"});
+      return result.canceled?null:result.filePaths[0];
+    },
+    chooseGeneration: async () => {
+      const result=await dialog.showOpenDialog(window,{title:"Choose a generated backup generation folder",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select backup generation"});
+      return result.canceled?null:result.filePaths[0];
+    },
     chooseDirectory: async () => {
-      const result = await dialog.showOpenDialog(window, { title: "Open generated 06A test workspace",
+      const result = await dialog.showOpenDialog(window, { title: "Open generated test workspace",
         defaultPath: realpathSync(tmpdir()), properties: ["openDirectory"], buttonLabel: "Select test workspace" });
       return result.canceled ? null : result.filePaths[0];
     },

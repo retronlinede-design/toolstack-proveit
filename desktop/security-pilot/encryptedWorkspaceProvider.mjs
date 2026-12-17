@@ -5,11 +5,11 @@ import { assert, assertEncryptedHeader, configureKey, validateKeyPayload } from 
 export const WORKSPACE_KEY_FORMAT = "PROVEIT-SYNTHETIC-WORKSPACE-KEY-v1";
 export const ENCRYPTED_MODE = "synthetic-encrypted-development";
 
-export function createEncryptedWorkspaceAdapter(keyPayload) {
+export function createEncryptedWorkspaceAdapter(keyPayload, {workspaceRoot} = {}) {
   const { databaseKey, vaultId } = validateKeyPayload(keyPayload, WORKSPACE_KEY_FORMAT);
   const adapter = createSyntheticVaultAdapter({
     applicationId: 0x50564535, dbName: "proveit-synthetic-encrypted-vault",
-    mode: ENCRYPTED_MODE, encrypted: true, rootPrefix: "proveit-synthetic-encrypted-workspace-",
+    mode: ENCRYPTED_MODE, encrypted: true, workspaceRoot, rootPrefix: "proveit-synthetic-encrypted-workspace-",
     markerText: "PROVEIT SYNTHETIC ENCRYPTED WORKSPACE ONLY v1\n",
     open(path, { readOnly, existed }) {
       if (existed) assertEncryptedHeader(path);

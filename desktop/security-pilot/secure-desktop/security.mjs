@@ -8,7 +8,9 @@ export const CHANNEL_PREFIX = "proveit-secure-pilot:";
 const ERRORS = Object.freeze({
   INVALID_REQUEST: "Unsupported request.",
   INVALID_CREDENTIAL: "Use a throwaway test passphrase of 12–160 characters or a valid test recovery key.",
-  INVALID_WORKSPACE: "Choose only a generated 06A test workspace in your temporary directory.",
+  INVALID_WORKSPACE: "Choose only a verified generated test workspace folder.",
+  ALREADY_DURABLE: "This generated workspace is already in permanent storage.",
+  INVALID_DESTINATION: "Choose an existing folder outside temporary storage and any generated workspace.",
   LOCK_FIRST: "Lock the open workspace before choosing or creating another.",
   LOCKED: "Unlock the workspace to continue.",
   NOT_LOCKED: "Select a locked test workspace first.",

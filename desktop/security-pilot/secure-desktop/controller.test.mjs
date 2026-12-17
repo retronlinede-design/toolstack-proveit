@@ -132,3 +132,72 @@ test("desktop renderer, preload and main use restricted local assets and no brow
   assert.doesNotMatch(html,/type="file"|https?:\/\//);
   assert.match(html,/Synthetic test only/);
 });
+
+test("durable generated copy, external backup and source-independent recovery preserve cases and originals", {skip:!api}, async()=>{
+  const {mkdtempSync,mkdirSync,renameSync}=await import("node:fs");
+  const {homedir}=await import("node:os");
+  const parent=mkdtempSync(join(realpathSync(homedir()),"proveit-generated-placement-test-"));
+  const permanent=join(parent,"workspace-parent"), external=join(parent,"backup-parent"), recoveryParent=join(parent,"recovery-parent");
+  for(const p of [permanent,external,recoveryParent])mkdirSync(p);
+  let selected, destination, selectedGeneration, source, durable, moved, recovery, copied;
+  const makeController=()=>api.createSecureDesktopController({chooseDirectory:async()=>selected,
+    chooseDestination:async()=>destination,chooseGeneration:async()=>selectedGeneration,copyToClipboard:text=>{copied=text;}});
+  let controller=makeController();
+  try {
+    const created=await controller.execute("create",TEST_PASSWORD);source=created.workspacePath;recovery=created.recoveryKey;
+    await controller.execute("acknowledge");
+    await controller.fullView("prepare");
+    const second=(await controller.fullView("case",{caseId:null,baseRevision:null,input:{name:"Test permanent second case",category:"work",notes:"Generated",description:"Generated"}})).case;
+    const folder=(await controller.fullView("folder",{folderId:null,input:{name:"Test permanent folder",description:"",color:""}})).workspace.folders[0];
+    await controller.fullView("assignFolder",{caseId:second.id,baseRevision:second.revision,folderId:folder.id});
+    const snapshot=await controller.fullView("snapshot");
+    destination=source;await expectCode(controller.execute("makeDurable"),"INVALID_DESTINATION");
+    destination=null;assert.equal((await controller.execute("makeDurable")).state,"unlocked");
+    destination=permanent;const promoted=await controller.execute("makeDurable");
+    assertLocked(promoted);assert.equal(promoted.placement,"durable");durable=promoted.workspacePath;
+    assert.equal(existsSync(source),true);assert.notEqual(source,durable);
+    let status=await controller.execute("unlockPassword",TEST_PASSWORD);
+    assert.equal(status.placementVerification.logicalMatch,true);
+    assert.equal(status.caseCount,2);assert.equal(status.originalCount,1);
+    const opened=await controller.fullView("snapshot");
+    assert.deepEqual(opened.cases,snapshot.cases);assert.deepEqual(opened.workspace,snapshot.workspace);assert.deepEqual(opened.images,snapshot.images);
+    // Write to the permanent copy, close the process, then reopen the correct directory.
+    await controller.execute("saveSample");
+    const saved=await controller.fullView("snapshot");
+    await controller.execute("checkpoint");
+    await controller.close();controller=makeController();selected=durable;
+    assertLocked(await controller.execute("choose"));
+    status=await controller.execute("unlockRecovery",recovery);
+    assert.equal(status.placement,"durable");assert.equal(status.originalCount,2);
+    assert.deepEqual((await controller.fullView("snapshot")).cases,saved.cases);
+    destination=durable;await expectCode(controller.execute("externalBackup"),"INVALID_DESTINATION");
+    destination=external;status=await controller.execute("externalBackup");
+    assert.equal(status.backup.location,"separate-folder");assert.equal(status.backup.verified,true);selectedGeneration=status.backupPath;
+    const backupHash=hash(join(selectedGeneration,"workspace.sqlite"));
+    await controller.execute("verifyBackup");status=await controller.execute("restorePassword",TEST_PASSWORD);
+    assert.equal(status.restored.logicalMatch,true);
+    await controller.execute("copySummary");
+    assert(!copied.includes(parent));assert(!copied.includes(source));assert(!copied.includes(recovery));assert.equal(JSON.parse(copied).backup.location,"separate-folder");
+    // Make active/source vaults unavailable before independent recovery; no session key is retained.
+    await controller.close();controller=makeController();
+    moved=durable+".test-unavailable";renameSync(durable,moved);
+    rmSync(source,{recursive:true,force:true});source=undefined;
+    destination=recoveryParent;
+    await expectCode(controller.execute("recoverPortablePassword","wrong-generated-password"),"RESTORE_FAILED");
+    assert.deepEqual(readdirSync(recoveryParent),[]);
+    assertLocked(await controller.execute("recoverPortableRecovery",recovery));
+    const recovered=await controller.execute("unlockPassword",TEST_PASSWORD);
+    assert.equal(recovered.placementVerification.kind,"independent-backup-recovery");assert.equal(recovered.placementVerification.logicalMatch,true);
+    assert.equal(recovered.caseCount,2);assert.equal(recovered.originalCount,2);
+    const restored=await controller.fullView("snapshot");
+    assert.deepEqual(restored.cases,saved.cases);assert.deepEqual(restored.workspace,saved.workspace);assert.deepEqual(restored.images,saved.images);
+    assert.equal(hash(join(selectedGeneration,"workspace.sqlite")),backupHash);
+    await controller.close();controller=makeController();
+    // Ciphertext damage fails before any additional durable directory is published.
+    const file=join(selectedGeneration,"workspace.sqlite"),fd=openSync(file,"r+");
+    try{const byte=Buffer.alloc(1);readSync(fd,byte,0,1,100);byte[0]^=0x40;writeSync(fd,byte,0,1,100);}finally{closeSync(fd);}
+    const before=readdirSync(recoveryParent);
+    await expectCode(controller.execute("recoverPortablePassword",TEST_PASSWORD),"RESTORE_FAILED");
+    assert.deepEqual(readdirSync(recoveryParent),before);
+  }finally{await controller.close();if(source)rmSync(source,{recursive:true,force:true});rmSync(parent,{recursive:true,force:true});}
+});

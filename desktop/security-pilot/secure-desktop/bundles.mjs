@@ -50,7 +50,7 @@ export async function describe(vault) {
   }
   return { verification, cases, workspace: vault.readWorkspace(), images };
 }
-const logicalDigest = ({cases,workspace,images}) => createHash("sha256").update(JSON.stringify({cases,workspace,images})).digest("hex");
+export const logicalDigest = ({cases,workspace,images}) => createHash("sha256").update(JSON.stringify({cases,workspace,images})).digest("hex");
 async function verifyBundleContents(path, pending = false) {
   const stat = lstatSync(path);
   const pattern = pending ? /^pending-[0-9a-f-]{36}$/ : /^generation-[0-9a-f-]{36}$/;
@@ -68,6 +68,43 @@ async function verifyBundleContents(path, pending = false) {
   return manifest;
 }
 export const verifyBundle = path => verifyBundleContents(path);
+export async function copyBundleFiles(source, target, manifest) {
+  for (const name of FILES) {
+    copyFileSync(join(source,name),join(target,name),constants.COPYFILE_EXCL);
+    flush(join(target,name));
+    assert(isDeepStrictEqual(await hashFile(join(target,name)),manifest.files[name]),"Copied generation hash differs.");
+  }
+}
+export async function copyPortableBundle(source,parent) {
+  const manifest=await verifyBundle(source);
+  assert(manifest.logicalSha256,"Portable backup requires a logical digest.");
+  const id=randomUUID(), staging=join(parent,"pending-"+id), target=join(parent,"generation-"+id);
+  mkdirSync(staging,{mode:0o700});
+  try {
+    await copyBundleFiles(source,staging,manifest);
+    writeExclusive(join(staging,MANIFEST),JSON.stringify(manifest));
+    await verifyBundleContents(staging,true);
+    assert(!existsSync(target),"Backup destination exists.");
+    renameSync(staging,target);
+    await verifyBundle(target);
+    return {path:target,bytes:manifest.files[DB].size};
+  } catch(error) {
+    rmSync(staging,{recursive:true,force:true});
+    throw error;
+  }
+}
+export async function inspectPortableBundle(path,keyPayload) {
+  const manifest=await verifyBundle(path);
+  const target=createEncryptedWorkspaceAdapter(keyPayload).createDirectory();
+  let reopened;
+  try {
+    await copyBundleFiles(path,target.root,manifest);
+    reopened=createEncryptedWorkspaceAdapter(keyPayload).open(target.databasePath);
+    const checked=await describe(reopened);
+    if(manifest.logicalSha256)assert(logicalDigest(checked)===manifest.logicalSha256,"Backup logical digest differs.");
+    return {checked,manifest};
+  } finally {reopened?.close();rmSync(target.root,{recursive:true,force:true});}
+}
 export async function createBundle(vault, paths, keyPayload) {
   const snapshot = await describe(vault);
   assert(snapshot.verification.complete, "Create a complete generated case first.");
@@ -86,7 +123,7 @@ export async function createBundle(vault, paths, keyPayload) {
     }
     const files = {};
     for (const name of FILES) files[name] = await hashFile(join(staging, name));
-    const verify = createEncryptedWorkspaceAdapter(keyPayload).verify(join(staging, DB));
+    const verify = createEncryptedWorkspaceAdapter(keyPayload,{workspaceRoot:paths.root}).verify(join(staging, DB));
     assert(isDeepStrictEqual(verify, snapshot.verification), "Checkpoint readback differs.");
     writeExclusive(join(staging, MANIFEST), JSON.stringify({ format: BUNDLE_FORMAT, files, logicalSha256: logicalDigest(snapshot) }));
     await verifyBundleContents(staging, true);
@@ -110,7 +147,7 @@ export async function restoreCheck({ path, keyPayload, activeVault, credentials 
   const before = await describe(activeVault);
   const manifest = await verifyBundle(path);
   const adapter = createEncryptedWorkspaceAdapter(keyPayload);
-  const expected = adapter.verify(join(path, DB));
+  const expected = manifest.logicalSha256 === undefined ? (await inspectPortableBundle(path,keyPayload)).checked.verification : null;
   const target = adapter.createDirectory();
   let restored;
   try {
@@ -125,7 +162,7 @@ export async function restoreCheck({ path, keyPayload, activeVault, credentials 
     const recoveredAdapter = createEncryptedWorkspaceAdapter(recovered);
     restored = recoveredAdapter.open(target.databasePath);
     const checked = await describe(restored);
-    assert(isDeepStrictEqual(checked.verification, expected), "Restored database verification differs.");
+    assert(!expected || isDeepStrictEqual(checked.verification, expected), "Restored database verification differs.");
     const logicalMatch = manifest.logicalSha256 !== undefined;
     if(logicalMatch) assert(logicalDigest(checked) === manifest.logicalSha256, "Restored records or all-original digest differs.");
     assert(isDeepStrictEqual(await describe(activeVault), before), "Active workspace changed.");
