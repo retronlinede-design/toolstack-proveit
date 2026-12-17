@@ -46,3 +46,20 @@ test("unsupported stored case is reported with fixed stage and ordinal, never sk
   assert.equal(safeCandidateViewError({code:"UNTRUSTED",message:"GENERATED PRIVATE VALUE"}),"VIEW_OPEN");
   assert.equal(cloneSnapshot(freeze(fixture())).cases.length,10);
 });
+
+test("an independently imported renderer runtime recognizes the trusted candidate preload and loads the verified snapshot without startup state",async()=>{
+  const original=freeze(fixture());
+  const old=globalThis.proveitFullApp;
+  let calls=0;
+  globalThis.proveitFullApp={readOnly:true,snapshot:async()=>{calls++;return original;}};
+  try {
+    const separate=await import("./runtime.js?independent-renderer-runtime");
+    assert.equal(separate.desktopReadOnly,true);
+    const loaded=await separate.readPilotWorkspace();
+    assert.equal(loaded.cases.length,10);
+    assert.deepEqual(await separate.readDiagnosticImages(),original.images);
+    await assert.rejects(separate.savePilotRecord({}),/Read-only/);
+    await assert.rejects(separate.savePilotManagement("createCase",{}),/Read-only/);
+    assert.equal(calls,1);
+  } finally {globalThis.proveitFullApp=old;}
+});

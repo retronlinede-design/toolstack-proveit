@@ -289,3 +289,17 @@ is exposed. If the view still cannot be prepared, show a fixed diagnostic
 code and (where relevant) case ordinal only, never raw exception text, case
 contents or credentials. The exact Windows failure cause is not confirmed
 until the updated reader is tested with the same workspace.
+
+### 09B-D2: Windows snapshot handover
+
+The actual Windows diagnostic was SNAPSHOT / SNAPSHOT_UNAVAILABLE with zero
+cases received by App, while initial renderer startup and native encrypted
+verification had succeeded. Canonicalize aliases and direct imports to exactly
+one raw Vite runtime ID (including Windows separators); fail the build if
+multiple runtime IDs exist. Independently identify a candidate session from
+the trusted read-only preload, allowing the case loader to obtain and validate
+its native read-only snapshot even without entry-point initialization state.
+The candidate preload still exposes only snapshot and original retrieval,
+plus an immutable read-only flag. No data or write methods change. Tests
+exercise a Windows-style resolver and independently imported runtime state;
+actual Windows acceptance remains required.

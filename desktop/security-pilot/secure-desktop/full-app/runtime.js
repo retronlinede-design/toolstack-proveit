@@ -1,9 +1,10 @@
 import { invoke } from "./bridge.js";
 import { cloneSnapshot, prepareCandidateView } from "./candidateViewData.js";
 export const desktopPilot = true;
-export let desktopReadOnly = false;
+const candidatePreload = () => globalThis.proveitFullApp?.readOnly === true;
+export let desktopReadOnly = candidatePreload();
 let candidateSnapshot;
-export function setDesktopReadOnly(value){desktopReadOnly=value===true;candidateSnapshot=undefined;}
+export function setDesktopReadOnly(value){desktopReadOnly=value===true || candidatePreload();candidateSnapshot=undefined;}
 export function initializeDesktopSnapshot(snapshot) {
   setDesktopReadOnly(snapshot.readOnly===true);
   if (desktopReadOnly) candidateSnapshot=prepareCandidateView(snapshot);
@@ -27,11 +28,24 @@ export function seedWorkspace(state) {
   }
 }
 export async function readPilotWorkspace() {
-  const snapshot = desktopReadOnly ? candidateSnapshot : await invoke("snapshot");
+  if (candidatePreload()) desktopReadOnly = true;
+  const snapshot = desktopReadOnly && candidateSnapshot ? candidateSnapshot : await invoke("snapshot");
   if (!snapshot || (desktopReadOnly ? snapshot.syntheticOnly!==false || snapshot.readOnly!==true : snapshot.syntheticOnly!==true) || !Array.isArray(snapshot.cases) || !Array.isArray(snapshot.workspace?.folders)) throw new Error("Encrypted workspace snapshot unavailable.");
-  return cloneSnapshot(snapshot);
+  if (desktopReadOnly && !candidateSnapshot) {
+    // A read-only native connection can supply its verified snapshot even if
+    // this consumer was not the entry point's first runtime instance.
+    candidateSnapshot=prepareCandidateView(snapshot);
+    seedWorkspace(candidateSnapshot.workspace);
+  }
+  return cloneSnapshot(desktopReadOnly ? candidateSnapshot : snapshot);
 }
-export async function readDiagnosticImages() { return desktopReadOnly ? cloneSnapshot(candidateSnapshot.images) : (await invoke("snapshot")).images; }
+export async function readDiagnosticImages() {
+  if (desktopReadOnly || candidatePreload()) {
+    if (!candidateSnapshot) await readPilotWorkspace();
+    return cloneSnapshot(candidateSnapshot.images);
+  }
+  return (await invoke("snapshot")).images;
+}
 export async function stagePilotAttachments(context) { if(desktopReadOnly)throw new Error("Read-only workspace. No changes were saved."); return (await invoke("stage",context)).attachments; }
 export async function discardPilotAttachments() { if(!desktopReadOnly)await invoke("discard"); }
 export async function savePilotManagement(action,payload) { if(desktopReadOnly){if(action==="navigation")return {};throw new Error("Read-only workspace. No changes were saved.");}return invoke(action,payload); }
