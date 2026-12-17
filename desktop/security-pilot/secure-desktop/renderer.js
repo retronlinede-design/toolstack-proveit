@@ -14,6 +14,7 @@ function clearCredentials() {
 }
 function syncControls() {
   document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
+  document.querySelector('[data-action="copyMigrationCheck"]').disabled = busy || !model.migrationCheck;
   $("acknowledge").disabled = busy || !$("recoverySaved").checked || !$("recoveryKey").value;
   document.querySelector('[data-action="saveSample"]').disabled = busy || !model.canSave;
   for(const action of ["checkpoint","makeDurable","externalBackup"]) document.querySelector('[data-action="'+action+'"]').disabled = busy || !model.caseCount || model.missingReferences !== 0;
@@ -26,6 +27,11 @@ function render(result) {
   const { recoveryKey, ...safeModel } = result;
   model = safeModel;
   const state = model.state;
+  const check = state === "welcome" ? model.migrationCheck : null;
+  $("migrationStatus").textContent = !check ? "" : check.outcome === "checks-passed" ? "Read-only checks passed. Migration is not yet enabled." :
+    check.outcome === "review-required" ? "Backup verified, but existing gaps require review before migration." : "Check blocked. No data was imported.";
+  $("migrationResult").hidden = !check;
+  $("migrationResult").textContent = check ? JSON.stringify(check,null,2) : "";
   for (const section of sections) $(section).hidden = section !== state;
   $("state").textContent = stateLabels[state];
   $("state").dataset.state = state;
@@ -68,6 +74,9 @@ function render(result) {
 function unavailable() {
   for (const section of sections) $(section).hidden = true;
   $("savedCases").replaceChildren();
+  $("migrationStatus").textContent = "";
+  $("migrationResult").textContent = "";
+  $("migrationResult").hidden = true;
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
   for (const name of ["workspaceName","workspacePlacement","backupPath","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";

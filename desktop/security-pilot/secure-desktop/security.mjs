@@ -7,6 +7,8 @@ export { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, restrictPilotContents
 export const CHANNEL_PREFIX = "proveit-secure-pilot:";
 const ERRORS = Object.freeze({
   INVALID_REQUEST: "Unsupported request.",
+  MIGRATION_WELCOME_ONLY: "Close and reopen the pilot before inspecting a browser backup.",
+  NO_MIGRATION_CHECK: "Check a saved backup first.",
   INVALID_CREDENTIAL: "Use a throwaway test passphrase of 12–160 characters or a valid test recovery key.",
   INVALID_WORKSPACE: "Choose only a verified generated test workspace folder.",
   ALREADY_DURABLE: "This generated workspace is already in permanent storage.",

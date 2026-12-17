@@ -18,6 +18,8 @@ if (process.isMainFrame) {
     restorePassword: password => invoke("restorePassword", password),
     restoreRecovery: identity => invoke("restoreRecovery", identity),
     copySummary: () => invoke("copySummary"),
+    inspectBrowserBackup: () => invoke("inspectBrowserBackup"),
+    copyMigrationCheck: () => invoke("copyMigrationCheck"),
     makeDurable: () => invoke("makeDurable"),
     externalBackup: () => invoke("externalBackup"),
     recoverPortablePassword: password => invoke("recoverPortablePassword",password),

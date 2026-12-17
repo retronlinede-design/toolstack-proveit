@@ -201,3 +201,35 @@ test("durable generated copy, external backup and source-independent recovery pr
     assert.deepEqual(readdirSync(recoveryParent),before);
   }finally{await controller.close();if(source)rmSync(source,{recursive:true,force:true});rmSync(parent,{recursive:true,force:true});}
 });
+
+test("welcome-only native backup check copies sanitized counts; no vault or renderer path accepted", {skip:!api}, async()=>{
+  const {mkdtempSync,writeFileSync}=await import("node:fs");
+  const {buildFullBackupAllPayload}=await import("../../../src/backup/fullBackup.js");
+  const root=mkdtempSync(join(tmpdir(),"generated-check-"));
+  const path=join(root,"PRIVATE-TEST-PATH.json");
+  const payload=await buildFullBackupAllPayload({cases:[{id:"private-test-case",name:"PRIVATE-TEST-CASE",revision:1}]},{});
+  writeFileSync(path,JSON.stringify(payload));
+  let chosen=path,copied;
+  const controller=api.createSecureDesktopController({chooseBrowserBackup:async()=>chosen,copyToClipboard:text=>{copied=text;}});
+  let vaultRoot;
+  try{
+    await expectCode(controller.execute("inspectBrowserBackup",path),"INVALID_REQUEST");
+    await expectCode(controller.execute("copyMigrationCheck"),"NO_MIGRATION_CHECK");
+    const result=await controller.execute("inspectBrowserBackup");
+    assert.equal(result.state,"welcome");assert.equal(result.migrationCheck.outcome,"checks-passed");
+    assert.equal(result.migrationCheck.caseCount,1);
+    assert.doesNotMatch(JSON.stringify(result),/PRIVATE-TEST|private-test-case/);
+    await controller.execute("copyMigrationCheck");
+    assert.deepEqual(JSON.parse(copied),result.migrationCheck);
+    assert.equal(readFileSync(path,"utf8"),JSON.stringify(payload));
+    assert.deepEqual(readdirSync(root),["PRIVATE-TEST-PATH.json"]);
+    chosen=null;
+    assert.equal((await controller.execute("inspectBrowserBackup")).migrationCheck,undefined);
+    await expectCode(controller.execute("copyMigrationCheck"),"NO_MIGRATION_CHECK");
+    chosen=path;await controller.execute("inspectBrowserBackup");
+    const created=await controller.execute("create",TEST_PASSWORD);vaultRoot=rootPath(created.workspace);
+    assert.equal(created.migrationCheck,undefined);
+    await expectCode(controller.execute("inspectBrowserBackup"),"MIGRATION_WELCOME_ONLY");
+    await expectCode(controller.execute("copyMigrationCheck"),"NO_MIGRATION_CHECK");
+  }finally{await controller.close();if(vaultRoot)rmSync(vaultRoot,{recursive:true,force:true});rmSync(root,{recursive:true,force:true});}
+});

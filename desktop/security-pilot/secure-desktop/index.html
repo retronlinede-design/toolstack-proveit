@@ -10,9 +10,13 @@
 <body>
   <header><span class="brand">Prove<span>It</span></span><span class="header-title">Secure Workspace</span><span id="state" class="state">Starting…</span></header>
   <main>
-    <aside class="notice"><strong>Synthetic test only.</strong> Use a throwaway password. Do not enter real case data or existing passwords. Your browser cases are not connected.</aside>
+    <aside class="notice"><strong>Synthetic test only.</strong> Use a throwaway password. Do not enter real case data or existing passwords. Your browser cases are not connected. Only the read-only backup check below may inspect an existing full backup; it does not import it.</aside>
     <section id="welcome" hidden>
       <div class="intro"><h1>Welcome to your secure workspace</h1><p>Create a generated workspace or reopen a test vault from this pilot.</p></div>
+      <article class="card"><h2>Check browser backup for migration</h2><p>Select your latest full-app JSON backup. This checks it locally without importing cases, uploading data or changing the backup.</p>
+        <div class="row"><button data-action="inspectBrowserBackup">Check saved backup</button><button data-action="copyMigrationCheck" disabled>Copy backup check result</button></div>
+        <p id="migrationStatus" aria-live="polite"></p><pre id="migrationResult" hidden></pre>
+      </article>
       <div class="two">
         <article class="card"><h2>Create a test workspace</h2><p>Set a new test passphrase. A separate recovery key will be generated.</p>
           <form id="createForm"><label for="createPassword">Test passphrase</label><input id="createPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required placeholder="At least 12 characters">

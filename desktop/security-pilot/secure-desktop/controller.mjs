@@ -9,6 +9,7 @@ import { DB, PASSWORD, RECOVERY, READY, writeExclusive, createBundle, restoreChe
 
 import { READY_FORMAT, openPaths, checkDirectory, selectDestination, recoverDurableWorkspace } from "./durableWorkspace.mjs";
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
+import { inspectMigrationFile } from "./migrationCheck.mjs";
 import { readGeneratedCases } from "./generatedWorkspace.mjs";
 import { createAttachmentDraft, verifyGeneratedOriginal } from "./generatedAttachments.mjs";
 import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
@@ -17,7 +18,7 @@ const MAX_INCIDENTS = 20;
 export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
   unlockPassword: 1, unlockRecovery: 1, lock: 0, saveSample: 0, checkpoint: 0,
   verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0,
-  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1 });
+  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0 });
 export class PilotError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
@@ -38,16 +39,16 @@ function checkpointCandidates(paths) {
     .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
     .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
 }
-export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
+export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
   const draft = createAttachmentDraft(chooseTestFiles);
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
-  let failedAttempts = 0, blockedUntil = 0, placementVerification = null;
+  let failedAttempts = 0, blockedUntil = 0, placementVerification = null, migrationCheck = null;
 
   async function status(message = "") {
     const base = { syntheticOnly: true, state: vault ? (recoveryPending ? "recovery" : "unlocked") : paths ? "locked" : "welcome",
       workspace: paths ? basename(paths.root) : null, workspacePath:paths?.root ?? null, placement:paths?.placement ?? null, message };
     // Locked status may never expose record counts, metadata, originals or keys.
-    if (!vault || recoveryPending) return base;
+    if (!vault || recoveryPending) return !paths && migrationCheck ? {...base,migrationCheck} : base;
     const info = vault.verify();
     const cases=await readGeneratedCases(vault);
     const folders=vault.readWorkspace().folders;
@@ -107,6 +108,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
   }
   async function recoverPortable(credentials) {
     requireState(!vault,"LOCK_FIRST");
+    migrationCheck = null;
     const selected=await chooseGeneration();
     if(!selected)return status("No backup selected.");
     const destination=await chooseDestination("recovery");
@@ -122,8 +124,22 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
   }
   const handlers = {
     status: () => status(),
+    async inspectBrowserBackup() {
+      requireState(!paths && !vault,"MIGRATION_WELCOME_ONLY");
+      migrationCheck = null;
+      const selected = await chooseBrowserBackup();
+      if (!selected) return status("No backup selected.");
+      migrationCheck = await inspectMigrationFile(selected);
+      return status("Read-only backup check finished. Nothing imported or changed.");
+    },
+    async copyMigrationCheck() {
+      requireState(!paths && !vault && migrationCheck,"NO_MIGRATION_CHECK");
+      copyToClipboard(JSON.stringify(migrationCheck,null,2));
+      return status("Backup check summary copied. No case contents or paths included.");
+    },
     async create(password) {
       requireState(!vault, "LOCK_FIRST");
+      migrationCheck = null;
       const payload = { format: WORKSPACE_KEY_FORMAT, vaultId: randomUUID(), databaseKey: randomBytes(32).toString("hex") };
       const identity = await generateIdentity();
       const envelopes = await createKeyEnvelopes(payload, password, await identityToRecipient(identity), WORKSPACE_KEY_FORMAT);
@@ -153,6 +169,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     },
     async choose() {
       requireState(!vault, "LOCK_FIRST");
+      migrationCheck = null;
       const selected = await chooseDirectory();
       if (!selected) return status("No workspace selected.");
       let candidate;

@@ -87,6 +87,10 @@ async function start() {
       const result=await dialog.showOpenDialog(window,{title,defaultPath:app.getPath("documents"),properties:["openDirectory","createDirectory"],buttonLabel:"Select folder"});
       return result.canceled?null:result.filePaths[0];
     },
+    chooseBrowserBackup: async () => {
+      const result = await dialog.showOpenDialog(window,{title:"Check a saved ProveIt full backup (read only)",defaultPath:app.getPath("downloads"),properties:["openFile"],filters:[{name:"ProveIt JSON backup",extensions:["json"]}]});
+      return result.canceled?null:result.filePaths[0];
+    },
     chooseGeneration: async () => {
       const result=await dialog.showOpenDialog(window,{title:"Choose a generated backup generation folder",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select backup generation"});
       return result.canceled?null:result.filePaths[0];

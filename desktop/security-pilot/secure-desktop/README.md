@@ -176,3 +176,34 @@ copies as branches, not as synchronized workspaces. Directory/device durability,
 concurrent-process protections, physical drive failure and Windows reboot
 acceptance, packaging, security review, real backup migration and genuine-file
 support remain gated. Do not select real case data yet.
+
+## 08B: read-only migration readiness check
+
+The welcome screen has **Check saved backup** and **Copy backup check result**.
+The first explicitly permits selecting a real existing full-app JSON backup in
+the native file picker solely for read-only inspection. No cases are imported.
+The file is opened read-only in the main process; no content is sent to the
+renderer or network, no vault is opened or created, and no copy is written.
+The clipboard result contains only aggregate counts, fixed outcome codes,
+and a SHA-256 fingerprint and size of the selected file. OS paging, crash
+dumps and the user's existing plaintext backup remain outside this guarantee.
+
+The check requires a nonempty checksum-enabled FULL_BACKUP_ALL v2.0 backup,
+verifies both attachment and library integrity using the existing verifier,
+and checks stable workspace/record identities, consistent duplicate workspace
+metadata and exact reference/unique payload counts. Unbound originals, separate
+legacy evidence, inconsistent IDs/counts and damaged backups block readiness.
+Known missing references are not treated as silently fixed or discarded:
+a verified partial backup returns `review-required` and missing counts by
+collection. The exact missing owners must still be reconciled in a later
+explicit migration approval. This stage never approves missing originals or
+lets a real backup into the generated vault.
+
+Close/reopen to the welcome screen, select the newest saved full backup (not a
+case export, rescue snapshot or delta), wait for the local check, then copy
+only the backup check result. The file size limit is 450 MiB; the optional
+generated scale test uses 10 cases, 4 folders, 157 embedded references and
+81 unique originals plus one missing Task reference (>300 MB).
+`PROVEIT_MIGRATION_SCALE=1 node --test desktop/security-pilot/secure-desktop/migrationCheck.test.mjs`
+runs it on a Unix development host. Actual Windows acceptance and production
+migration, security and reboot tests remain separate gates.
