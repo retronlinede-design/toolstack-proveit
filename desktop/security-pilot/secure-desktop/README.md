@@ -1,0 +1,30 @@
+# STORAGE-06A — Secure desktop workspace (synthetic pilot)
+
+**Do not use real cases, personal records, personal passwords, or actual recovery keys.** This is an isolated generated-data workspace, separate from the deployed ProveIt app, browser IndexedDB, and previous unencrypted pilot. It is not a production security review or an approved migration.
+
+## Launch
+From a fresh extracted copy of the exact source:
+```powershell
+npm ci --prefix desktop/security-pilot --ignore-scripts --no-audit --no-fund
+npm exec --yes --package=electron@45.7.0 -- electron desktop/security-pilot/secure-desktop/main.mjs
+```
+Make sure ELECTRON_RUN_AS_NODE is not set for the GUI launch. In a separate Node process, run the automated test:
+`node --test desktop/security-pilot/secure-desktop/controller.test.mjs`.
+Or use the pinned Electron runtime in Node mode for the automated test (not the GUI).
+
+## Manual acceptance
+1. Create a test vault with a throwaway passphrase of 12 or more characters. Confirm it. Save the generated **test-only** recovery key somewhere separate for this test (do not send it to ChatGPT). Acknowledge it.
+2. Save sample, create backup, then save sample again. Expect 1 case, 2 incidents, 2 originals, active case revision 2 and checkpoint revision 1.
+3. Lock. Confirm record counts are hidden and write/backup operations unavailable. Try a wrong test password, then unlock correctly.
+4. Verify backup; test restore using the password and then the independent recovery key. Expect restored case revision 1, active case revision 2. Copy test result (no key, password or local path). Paste that summary only into chat.
+5. Lock and try recovery-key unlock. Quit and reopen the pilot; choose the generated workspace folder in your system temporary directory (name displayed while unlocked). Unlock again and verify the saved backup. These test workspaces remain in the temporary directory and may be removed by the OS; they are not durable production workspaces.
+
+## Engineering boundaries
+- Only a genuine generated directory directly beneath the system temp root is selected; native directory selection comes from the main process. Required marker, completion marker, files and directory checked before unlock. Missing active vault fails closed; no implicit empty recreation.
+- Native encryption/key protection uses the previous pinned 05B SQLite3MC and age implementation. Strong random DB key, password-wrapped and separately recovery-recipient-wrapped key files. One-time recovery identity sent to the local UI and discarded by controller after setup. Credentials not stored in browser storage, logs or plaintext files. UI fields clear on submission/lock. Strings and JS/native memory cannot be guaranteed securely erased; lock closes the DB and releases the references. No production key rotation/revocation or password reset yet.
+- Narrow per-action IPC, exact trusted main-frame sender, context isolation, sandbox, no Node in renderer, local asset allowlist, network/permissions/download/navigation/window blocking, sanitized errors and one in-flight command. Renderer failure or window close triggers session close. Unlock failure cooldown after three failures is a pilot UX guard, not a production brute-force defense.
+- Full synthetic save uses transactional repository. Verified encrypted checkpoint publication is generation-based, with encrypted original key envelopes and a ciphertext manifest; restore opens an independent copied generation with a supplied password or recovery key. The active database and prior generations are not replaced. Integrity manifest is not a malicious rollback defense. Backups are in synthetic test folders only, not configured external-device backup; the tested copy is temporary and deleted after verification.
+- User input is limited to disposable test credentials and a native directory picker. No raw cases/attachments/paths from renderer. Test summary clipboard excludes path and credentials. Do not copy the recovery key into chat.
+- No production data. Auto-lock on idle/suspend, robust concurrent-process/OS lock and power-loss tests, safe external backup selection, key lifecycle, data migration, production packaging/signing/dependency review and the integration with the actual React application remain gated. Desktop visual Windows acceptance still required.
+
+Security guidance: https://www.electronjs.org/docs/latest/tutorial/security and https://www.electronjs.org/docs/latest/tutorial/context-isolation .

@@ -1,0 +1,125 @@
+/* global proveitSecurePilot */
+// All received content rendered as text, never HTML. No local or session storage.
+const $ = id => document.getElementById(id);
+const sections = ["welcome", "recovery", "locked", "unlocked"];
+let model = { state: "welcome" }, busy = false;
+const stateLabels = { welcome: "No workspace", recovery: "Setup in progress", locked: "Locked", unlocked: "Unlocked" };
+function message(text, error = false) {
+  $("message").textContent = text;
+  document.querySelector(".result").dataset.error = String(error);
+  document.querySelector(".result").dataset.busy = String(busy);
+}
+function clearCredentials() {
+  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential"]) $(id).value = "";
+}
+function syncControls() {
+  document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
+  $("acknowledge").disabled = busy || !$("recoverySaved").checked || !$("recoveryKey").value;
+  document.querySelector('[data-action="saveSample"]').disabled = busy || !model.canSave;
+  document.querySelector('[data-action="checkpoint"]').disabled = busy || !model.caseCount || model.missingReferences !== 0;
+  document.querySelector('[data-action="verifyBackup"]').disabled = busy || !model.backup;
+  for (const el of $("restoreForm").querySelectorAll("button,input,select")) el.disabled = busy || !model.backup;
+}
+function render(result) {
+  // Never retain the one-time recovery key in model; only the visible readonly field.
+  const { recoveryKey, ...safeModel } = result;
+  model = safeModel;
+  const state = model.state;
+  for (const section of sections) $(section).hidden = section !== state;
+  $("state").textContent = stateLabels[state];
+  $("state").dataset.state = state;
+  if (state !== "recovery") {
+    $("recoveryKey").value = "";
+    $("recoverySaved").checked = false;
+  } else if (recoveryKey) {
+    $("recoveryKey").value = recoveryKey;
+    $("recoverySaved").checked = false;
+  }
+  if (state === "locked") $("lockedName").textContent = model.workspace || "";
+  else $("lockedName").textContent = "";
+  if (state === "unlocked") {
+    $("workspaceName").textContent = model.workspace;
+    for (const name of ["caseCount", "incidentCount", "originalCount", "revision"]) $(name).textContent = String(model[name]);
+    $("verified").textContent = model.encrypted && model.verified ? "Encrypted database verified" : "Verification unavailable";
+    $("missing").textContent = model.missingReferences === 0 ? "No missing originals" : model.missingReferences + " missing originals";
+    const b = model.backup;
+    $("backupState").textContent = !b ? "No checkpoint created yet." : !b.verified ? "Existing generation found. Verify before relying on it." :
+      "Verified · " + (b.revision == null ? "" : "case revision " + b.revision + " · ") + Math.round(b.bytes / 1024) + " KiB";
+    $("restoreState").textContent = model.restored?.verified ? "Passed using " + model.restored.method + " · restored case revision " + model.restored.revision + " · active revision " + model.revision : "";
+  } else {
+    $("workspaceName").textContent = "";
+    for (const name of ["caseCount", "incidentCount", "originalCount", "revision"]) $(name).textContent = "—";
+    for (const name of ["verified", "missing", "backupState", "restoreState"]) $(name).textContent = "";
+  }
+  message(model.message || (state === "welcome" ? "Choose an option to begin." : ""));
+  syncControls();
+}
+function unavailable() {
+  for (const section of sections) $(section).hidden = true;
+  $("recoveryKey").value = "";
+  $("recoverySaved").checked = false;
+  for (const name of ["workspaceName","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";
+  clearCredentials();
+  model = { state: "locked" };
+  $("state").textContent = "Unavailable";
+}
+async function run(action, credential) {
+  if (busy) return;
+  busy = true;
+  syncControls();
+  message("Working…");
+  try {
+    const result = await (credential === undefined ? proveitSecurePilot[action]() : proveitSecurePilot[action](credential));
+    if (result?.error) {
+      // Refresh status after any failed operation; never leave stale unlocked UI.
+      const current = await proveitSecurePilot.status();
+      if (current?.state) render(current);
+      else { unavailable(); }
+      message(result.error, true);
+    } else {
+      render(result);
+      if (result.state === "locked") clearCredentials();
+    }
+  } catch {
+    // Fail closed on IPC failure; no stale data is left on the page.
+    unavailable();
+    message("Desktop session unavailable. Close and reopen the pilot.", true);
+  } finally { busy = false; credential = undefined; syncControls(); document.querySelector(".result").dataset.busy = "false"; }
+}
+$("createForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const password = $("createPassword").value;
+  if (password !== $("confirmPassword").value) { message("Test passphrases do not match.", true); return; }
+  clearCredentials();
+  run("create", password);
+});
+$("unlockForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const value = $("unlockCredential").value;
+  $("unlockCredential").value = "";
+  run($("unlockMethod").value === "recovery" ? "unlockRecovery" : "unlockPassword", value);
+});
+$("restoreForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const value = $("restoreCredential").value;
+  $("restoreCredential").value = "";
+  run($("restoreMethod").value === "recovery" ? "restoreRecovery" : "restorePassword", value);
+});
+for (const prefix of ["unlock", "restore"]) $(prefix + "Method").addEventListener("change", () => {
+  $(prefix + "Credential").value = "";
+  $(prefix + "Label").textContent = $(prefix + "Method").value === "recovery" ? "Test recovery key" : "Test passphrase";
+});
+$("showCreate").addEventListener("click", () => {
+  if (busy) return;
+  $("locked").hidden = true;
+  $("welcome").hidden = false;
+  clearCredentials();
+  $("state").textContent = "Locked · New workspace";
+  message("Create a separate test vault or choose an existing workspace.");
+});
+$("recoverySaved").addEventListener("change", syncControls);
+for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", () => {
+  if (button.dataset.action === "acknowledge") $("recoveryKey").value = "";
+  run(button.dataset.action);
+});
+run("status");

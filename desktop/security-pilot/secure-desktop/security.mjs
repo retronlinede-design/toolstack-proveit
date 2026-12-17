@@ -1,0 +1,40 @@
+// Reuse the 04B isolated local protocol and sender/session guards. This is a
+// separate entrypoint and session; only explicit, bounded 06A calls are exposed.
+import { trustedPilotSender, PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset,
+  restrictPilotContents, restrictPilotSession } from "../../pilot/security.mjs";
+import { ACTIONS, validateArgs, PilotError } from "./controller.mjs";
+export { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, restrictPilotContents, restrictPilotSession };
+export const CHANNEL_PREFIX = "proveit-secure-pilot:";
+const ERRORS = Object.freeze({
+  INVALID_REQUEST: "Unsupported request.",
+  INVALID_CREDENTIAL: "Use a throwaway test passphrase of 12–160 characters or a valid test recovery key.",
+  INVALID_WORKSPACE: "Choose only a generated 06A test workspace in your temporary directory.",
+  LOCK_FIRST: "Lock the open workspace before choosing or creating another.",
+  LOCKED: "Unlock the workspace to continue.",
+  NOT_LOCKED: "Select a locked test workspace first.",
+  NOT_SETUP: "No recovery-key confirmation is pending.",
+  TRY_LATER: "Too many unsuccessful attempts. Wait 15 seconds.",
+  UNLOCK_FAILED: "Unlock failed. Check the test credential and workspace integrity.",
+  RESTORE_FAILED: "Restore test failed. Check the test credential and backup integrity. The active vault was not replaced.",
+  NO_BACKUP: "Create an encrypted checkpoint first.",
+  SAMPLE_LIMIT: "The generated incident limit has been reached.",
+  BUSY: "Wait for the current operation to finish.",
+});
+export function safeError(error) {
+  // Never send native errors, SQL, paths, credentials or stack traces to the renderer.
+  const code = error instanceof PilotError && Object.hasOwn(ERRORS, error.code) ? error.code : "CHECK_FAILED";
+  return { error: code === "CHECK_FAILED" ? "Synthetic operation failed. Existing work was not replaced." : ERRORS[code], code };
+}
+export function installSecureHandlers(ipcMain, contents, controller) {
+  const channels = [];
+  for (const action of Object.keys(ACTIONS)) {
+    const channel = CHANNEL_PREFIX + action;
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (!trustedPilotSender(event, contents)) return { error: "Rejected request.", code: "REJECTED_SENDER" };
+      try { validateArgs(action, args); return await controller.execute(action, ...args); }
+      catch (error) { return safeError(error); }
+    });
+    channels.push(channel);
+  }
+  return () => { for (const channel of channels) ipcMain.removeHandler(channel); };
+}

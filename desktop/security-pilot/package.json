@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": {
-    "test": "node --test --test-concurrency=1 securityPilot.test.mjs encryptedWorkspacePilot.test.mjs",
+    "test": "node --test --test-concurrency=1 securityPilot.test.mjs encryptedWorkspacePilot.test.mjs secure-desktop/controller.test.mjs",
     "pilot": "node run.mjs",
     "workspace": "node runWorkspace.mjs"
   },

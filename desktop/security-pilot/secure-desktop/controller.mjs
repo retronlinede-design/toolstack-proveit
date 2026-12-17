@@ -1,0 +1,211 @@
+// Fixed generated records only. File selection is a trusted main-process callback.
+import { randomBytes, randomUUID } from "node:crypto";
+import { generateIdentity, identityToRecipient } from "age-encryption";
+import { lstatSync, realpathSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { createEncryptedWorkspaceAdapter, WORKSPACE_KEY_FORMAT } from "../encryptedWorkspaceProvider.mjs";
+import { assert, createKeyEnvelopes, unlockEnvelope } from "../securityPrimitives.mjs";
+import { DB, PASSWORD, RECOVERY, READY, MARKER, PREFIX, regularFile, writeExclusive, createBundle, verifyBundle, restoreCheck } from "./bundles.mjs";
+
+const READY_FORMAT = "PROVEIT-06A-SYNTHETIC-READY-v1";
+const CASE_ID = "generated-06a-case";
+const MARKER_TEXT = "PROVEIT SYNTHETIC ENCRYPTED WORKSPACE ONLY v1\n";
+const MAX_INCIDENTS = 20;
+export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
+  unlockPassword: 1, unlockRecovery: 1, lock: 0, saveSample: 0, checkpoint: 0,
+  verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0 });
+export class PilotError extends Error {
+  constructor(code) { super(code); this.code = code; }
+}
+const requireState = (condition, code) => { if (!condition) throw new PilotError(code); };
+export function validateArgs(action, args) {
+  requireState(Object.hasOwn(ACTIONS, action) && args.length === ACTIONS[action], "INVALID_REQUEST");
+  if (ACTIONS[action] === 1) {
+    const value = args[0];
+    const recovery = action === "unlockRecovery" || action === "restoreRecovery";
+    requireState(typeof value === "string" && value.length <= 160 &&
+      (recovery ? /^AGE-SECRET-KEY-1[0-9A-Z]{40,100}$/.test(value) : value.length >= 12 && !/[\x00-\x1f\x7f]/.test(value)), "INVALID_CREDENTIAL");
+  }
+}
+function checkDirectory(dir) {
+  const stat = lstatSync(dir);
+  assert(stat.isDirectory() && !stat.isSymbolicLink() && realpathSync(dir) === dir, "Expected real synthetic directory.");
+}
+function openPaths(selected) {
+  const temp = realpathSync(tmpdir());
+  const root = realpathSync(selected);
+  requireState(root === join(temp, basename(root)) && dirname(root) === temp && basename(root).startsWith(PREFIX), "INVALID_WORKSPACE");
+  checkDirectory(root);
+  for (const name of [MARKER, READY, PASSWORD, RECOVERY, DB]) regularFile(join(root, name), name === DB ? 256 * 1024 * 1024 : 65_536);
+  assert(readFileSync(join(root, MARKER), "utf8") === MARKER_TEXT, "Wrong synthetic marker.");
+  assert(JSON.parse(readFileSync(join(root, READY), "utf8")).format === READY_FORMAT, "Workspace setup incomplete.");
+  const checkpointDirectory = join(root, "checkpoints");
+  checkDirectory(checkpointDirectory);
+  // Don't follow crafted sidecars when opening an existing SQLite workspace.
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const file = join(root, DB + suffix);
+    try { lstatSync(file); regularFile(file); }
+    catch (error) { if (error?.code !== "ENOENT") throw error; }
+  }
+  return { root, databasePath: join(root, DB), checkpointDirectory };
+}
+function checkpointCandidates(paths) {
+  checkDirectory(paths.checkpointDirectory);
+  return readdirSync(paths.checkpointDirectory, { withFileTypes: true })
+    .filter(x => x.isDirectory() && /^generation-[0-9a-f-]{36}$/.test(x.name))
+    .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
+    .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
+}
+export function createSecureDesktopController({ chooseDirectory = async () => null, copyToClipboard = () => {} } = {}) {
+  let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
+  let failedAttempts = 0, blockedUntil = 0;
+
+  async function status(message = "") {
+    const base = { syntheticOnly: true, state: vault ? (recoveryPending ? "recovery" : "unlocked") : paths ? "locked" : "welcome",
+      workspace: paths ? basename(paths.root) : null, message };
+    // Locked status may never expose record counts, metadata, originals or keys.
+    if (!vault || recoveryPending) return base;
+    const info = vault.verify();
+    const [item] = await vault.repository.getAllCases();
+    return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: item?.incidents?.length || 0,
+      originalCount: info.imageCount, revision: item?.revision || 0, missingReferences: info.currentMissingReferences,
+      canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
+      backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, bytes: backup.bytes ?? null } : null,
+      restored: restored || null };
+  }
+  function lock() {
+    // Drop adapter and key references only after successful native close.
+    if (vault) vault.close();
+    vault = undefined; keyPayload = undefined; recoveryPending = false; backup = undefined; restored = undefined;
+  }
+  function requireUnlocked() {
+    requireState(!!vault && !recoveryPending, "LOCKED");
+  }
+  async function unlock(credentials) {
+    requireState(paths && !vault, "NOT_LOCKED");
+    requireState(Date.now() >= blockedUntil, "TRY_LATER");
+    let opened;
+    try {
+      paths = openPaths(paths.root);
+      const envelope = "password" in credentials ? PASSWORD : RECOVERY;
+      const payload = await unlockEnvelope(join(paths.root, envelope), credentials, WORKSPACE_KEY_FORMAT);
+      opened = createEncryptedWorkspaceAdapter(payload).open(paths.databasePath);
+      opened.verify(); // Fail closed on DB corruption before session unlock.
+      const [item, ...others] = await opened.repository.getAllCases();
+      assert(!others.length && (!item || item.id === CASE_ID), "Not a 06A generated workspace.");
+      const latest = checkpointCandidates(paths)[0];
+      vault = opened; opened = undefined; keyPayload = payload; failedAttempts = 0; blockedUntil = 0;
+      backup = latest ? { path: latest.path, verified: false } : undefined;
+      restored = undefined;
+      return status("Workspace unlocked.");
+    } catch { opened?.close(); lock(); failedAttempts++; if (failedAttempts >= 3) { blockedUntil = Date.now() + 15_000; failedAttempts = 0; } throw new PilotError("UNLOCK_FAILED"); }
+  }
+
+  async function doRestore(credentials) {
+    requireUnlocked(); requireState(backup, "NO_BACKUP");
+    try {
+      restored = { ...(await restoreCheck({ path: backup.path, keyPayload, activeVault: vault, credentials })), method: "password" in credentials ? "password" : "recovery" };
+      return status("Separate restore verified. Your active workspace was not replaced.");
+    } catch { restored = undefined; throw new PilotError("RESTORE_FAILED"); }
+  }
+  const handlers = {
+    status: () => status(),
+    async create(password) {
+      requireState(!vault, "LOCK_FIRST");
+      const payload = { format: WORKSPACE_KEY_FORMAT, vaultId: randomUUID(), databaseKey: randomBytes(32).toString("hex") };
+      const identity = await generateIdentity();
+      const envelopes = await createKeyEnvelopes(payload, password, await identityToRecipient(identity), WORKSPACE_KEY_FORMAT);
+      const adapter = createEncryptedWorkspaceAdapter(payload);
+      const created = adapter.createDirectory();
+      let initialized;
+      try {
+        initialized = adapter.create(created.databasePath);
+        assert(initialized.verify().caseCount === 0, "New vault not empty.");
+        writeExclusive(join(created.root, PASSWORD), envelopes.password);
+        writeExclusive(join(created.root, RECOVERY), envelopes.recovery);
+        // Verify both generated envelopes before publishing setup completion.
+        for (const [file, credentials] of [[PASSWORD, { password }], [RECOVERY, { recoveryIdentity: identity }]]) {
+          const check = await unlockEnvelope(join(created.root, file), credentials, WORKSPACE_KEY_FORMAT);
+          assert(check.vaultId === payload.vaultId && check.databaseKey === payload.databaseKey, "Key setup verification failed.");
+        }
+        writeExclusive(join(created.root, READY), JSON.stringify({ format: READY_FORMAT }));
+        paths = openPaths(created.root);
+        vault = initialized; initialized = undefined; keyPayload = payload; recoveryPending = true; backup = undefined; restored = undefined;
+        return { ...(await status("Save the generated test recovery key before continuing.")), recoveryKey: identity };
+      } catch (error) {
+        initialized?.close();
+        if (vault && paths?.root === created.root) { lock(); paths = undefined; }
+        rmSync(created.root, { recursive: true, force: true });
+        throw error;
+      }
+    },
+    async choose() {
+      requireState(!vault, "LOCK_FIRST");
+      const selected = await chooseDirectory();
+      if (!selected) return status("No workspace selected.");
+      const candidate = openPaths(selected);
+      paths = candidate; backup = undefined; restored = undefined; failedAttempts = 0; blockedUntil = 0;
+      return status("Test workspace selected. Unlock to verify.");
+    },
+    async acknowledge() {
+      requireState(vault && recoveryPending, "NOT_SETUP");
+      recoveryPending = false;
+      return status("Secure test workspace ready.");
+    },
+    unlockPassword: password => unlock({ password }),
+    unlockRecovery: recoveryIdentity => unlock({ recoveryIdentity }),
+    async lock() { requireState(vault, "LOCKED"); lock(); return status("Workspace locked. Credentials required."); },
+    async saveSample() {
+      requireUnlocked();
+      const current = (await vault.repository.getAllCases())[0];
+      const incidents = current?.incidents || [];
+      requireState(incidents.length < MAX_INCIDENTS, "SAMPLE_LIMIT");
+      const id = randomUUID(), n = incidents.length + 1, imageId = "generated-image-" + id;
+      const bytes = Buffer.from("PROVEIT-06A-GENERATED-ORIGINAL-" + n);
+      const state = vault.readWorkspace();
+      await vault.commitWorkspace({
+        cases: [{ ...(current || { id: CASE_ID, name: "Generated secure desktop case" }),
+          incidents: [...incidents, { id: "generated-incident-" + id, title: "Generated incident " + n,
+            attachments: [{ id: "generated-attachment-" + id, name: "generated-" + n + ".txt", size: bytes.length, storage: { type: "indexeddb", imageId } }] }] }],
+        images: [{ id: imageId, dataUrl: "data:application/octet-stream;base64," + bytes.toString("base64") }],
+        workspace: { ...state, folders: [{ id: "generated-folder", name: "Generated validation folder" }], selectedCaseId: CASE_ID, activeTab: "incidents" },
+        expectedWorkspaceRevision: state.revision, commandId: randomUUID(),
+      });
+      return status("Generated record and original saved together.");
+    },
+    async checkpoint() {
+      requireUnlocked();
+      const generation = await createBundle(vault, paths, keyPayload);
+      backup = { ...generation, verified: true }; restored = undefined;
+      return status("Encrypted checkpoint created and verified.");
+    },
+    async verifyBackup() {
+      requireUnlocked(); requireState(backup, "NO_BACKUP");
+      const revision = backup.revision ?? null;
+      backup = { path: backup.path, verified: false }; restored = undefined;
+      const manifest = await verifyBundle(backup.path);
+      const verification = createEncryptedWorkspaceAdapter(keyPayload).verify(join(backup.path, DB));
+      backup = { path: backup.path, bytes: manifest.files[DB].size, verified: true, revision, workspaceRevision: verification.workspaceRevision };
+      return status("Backup ciphertext and database integrity verified.");
+    },
+    restorePassword: password => doRestore({ password }),
+    restoreRecovery: recoveryIdentity => doRestore({ recoveryIdentity }),
+    async copySummary() {
+      requireUnlocked();
+      const { workspace: _workspace, message: _message, ...summary } = await status();
+      copyToClipboard(JSON.stringify(summary, null, 2));
+      return status("Test summary copied. No credentials or file paths included.");
+    },
+  };
+
+  function execute(action, ...args) {
+    if (closing || busy) return Promise.reject(new PilotError("BUSY"));
+    try { validateArgs(action, args); } catch (error) { return Promise.reject(error); }
+    busy = true;
+    const result = Promise.resolve().then(() => handlers[action](...args)).finally(() => { busy = false; });
+    activeWork = result.catch(() => {});
+    return result;
+  }
+  return Object.freeze({ execute, async close() { closing = true; await activeWork; lock(); } });
+}

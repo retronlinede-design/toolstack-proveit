@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProveIt | Secure workspace</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <header><span class="brand">Prove<span>It</span></span><span class="header-title">Secure Workspace</span><span id="state" class="state">Starting…</span></header>
+  <main>
+    <aside class="notice"><strong>Synthetic test only.</strong> Use a throwaway password. Do not enter real case data or existing passwords. Your browser cases are not connected.</aside>
+    <section id="welcome" hidden>
+      <div class="intro"><h1>Welcome to your secure workspace</h1><p>Create a generated workspace or reopen a test vault from this pilot.</p></div>
+      <div class="two">
+        <article class="card"><h2>Create a test workspace</h2><p>Set a new test passphrase. A separate recovery key will be generated.</p>
+          <form id="createForm"><label for="createPassword">Test passphrase</label><input id="createPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required placeholder="At least 12 characters">
+            <label for="confirmPassword">Confirm passphrase</label><input id="confirmPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required>
+            <button type="submit" class="primary">Create encrypted workspace</button>
+          </form>
+        </article>
+        <article class="card"><h2>Open a test workspace</h2><p>Choose a previously created test workspace folder from the temporary directory.</p><button data-action="choose">Choose workspace</button></article>
+      </div>
+    </section>
+    <section id="recovery" hidden>
+      <div class="intro"><h1>Save your recovery key</h1><p>This test key can unlock your vault independently of its test password.</p></div>
+      <article class="card recovery-card"><h2>Test recovery key</h2><p>It is shown once. Record it separately for this pilot. Do not post it in chat.</p><textarea id="recoveryKey" readonly rows="3" spellcheck="false" aria-label="Generated test recovery key"></textarea>
+        <label class="check"><input type="checkbox" id="recoverySaved"> I have saved the generated test key.</label>
+        <button id="acknowledge" data-action="acknowledge" class="primary" disabled>Continue to workspace</button>
+        <button data-action="lock">Lock workspace</button>
+      </article>
+    </section>
+    <section id="locked" hidden>
+      <div class="intro"><h1>Unlock workspace</h1><p id="lockedName"></p></div>
+      <article class="card unlock-card">
+        <form id="unlockForm"><label for="unlockMethod">Unlock using</label><select id="unlockMethod"><option value="password">Test passphrase</option><option value="recovery">Test recovery key</option></select>
+          <label for="unlockCredential" id="unlockLabel">Test passphrase</label><input id="unlockCredential" type="password" autocomplete="off" maxlength="160" required>
+          <button type="submit" class="primary">Unlock workspace</button>
+        </form>
+        <div class="row"><button data-action="choose">Choose another workspace</button><button id="showCreate">Create another test vault</button></div>
+      </article>
+    </section>
+    <section id="unlocked" hidden>
+      <div class="heading"><div><h1>Your secure workspace</h1><p id="workspaceName" class="path"></p></div><button data-action="lock">Lock workspace</button></div>
+      <div class="health"><span id="verified">Database verified</span><span id="missing"></span></div>
+      <section class="metrics" aria-label="Storage summary"><div><span>Cases</span><strong id="caseCount">—</strong></div><div><span>Incidents</span><strong id="incidentCount">—</strong></div><div><span>Original files</span><strong id="originalCount">—</strong></div><div><span>Case revision</span><strong id="revision">—</strong></div></section>
+      <article class="card"><h2>Test capture</h2><div class="action"><div><strong>Save a generated incident</strong><p>Commit a record and its original together.</p></div><button data-action="saveSample" class="primary">Save sample</button></div></article>
+      <article class="card"><h2>Backup &amp; recovery</h2>
+        <div class="action"><div><strong>Encrypted checkpoint</strong><p id="backupState">No checkpoint created yet.</p></div><button data-action="checkpoint">Create backup</button></div>
+        <div class="action"><div><strong>Verify saved backup</strong><p>Check ciphertext and database integrity.</p></div><button data-action="verifyBackup">Verify backup</button></div>
+        <form id="restoreForm" class="restore"><strong>Test an independent restore</strong><p>Restore a separate temporary copy by unlocking its own key envelope. The active workspace stays untouched.</p>
+          <div class="restore-fields"><div><label for="restoreMethod">Credential</label><select id="restoreMethod"><option value="password">Test passphrase</option><option value="recovery">Test recovery key</option></select></div><div><label for="restoreCredential" id="restoreLabel">Test passphrase</label><input id="restoreCredential" type="password" maxlength="160" autocomplete="off" required></div><button type="submit">Test restore</button></div>
+          <p id="restoreState"></p>
+        </form>
+      </article>
+      <button data-action="copySummary">Copy test result</button>
+    </section>
+    <section class="result" aria-live="polite" aria-atomic="true"><p id="message">Starting isolated desktop pilot…</p></section>
+  </main>
+</body>
+</html>
