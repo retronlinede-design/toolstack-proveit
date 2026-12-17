@@ -97,3 +97,28 @@ and ciphertext copy integrity while preserving the active workspace. Old
 generations remain readable (without a prior logical digest). Copy test result
 includes generated counts by file type and independent restore verification.
 Never enter real data in these test workspaces.
+
+## STORAGE-07C — Generated multi-case workspace
+Create up to five generated cases (including the original test case), add/edit
+folders and assign cases to them, and create/edit incidents, evidence, documents,
+parties, strategy items and ledger entries. All names/titles/labels must start
+with Test or Generated. Case and record IDs are minted by the native process.
+Case edits, folder assignment and record edits check the target case revision.
+Folder commands operate on the latest workspace revision; edits patch only the
+specified metadata. Selected case and active tab persist. Layout preferences
+remain session-only. Documents and strategy accept the same generated-file
+attachment transaction as incidents and evidence.
+
+Manual acceptance: create Test second case, create Test folder, assign the case
+to the folder, add a Test party, a Test document with one generated PDF, a Test
+strategy entry and a Test ledger entry. Edit a record and reopen after locking.
+Check the original generated case and its originals remain unchanged. Close the
+full app, create and verify backup, test restore, copy test result. Expect two
+cases, zero missing references and a verified logical match with both case
+revisions and all originals. The sample case revision by itself is not a global
+workspace revision.
+
+No production data, deletion, arbitrary attachment upload, bulk import, general
+case replacement, issue/task/watch/goal editing, GPT import, package install,
+or online retirement is authorized by this test. Production path, recovery,
+migration reconciliation and genuine-file handling remain separate gates.

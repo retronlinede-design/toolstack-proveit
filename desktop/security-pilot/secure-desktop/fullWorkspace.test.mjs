@@ -82,7 +82,7 @@ test("full view IPC denies generic writes, untrusted frame and malformed intent"
   const frame={url:CASE_URL,parent:null}, contents={mainFrame:frame,isDestroyed:()=>false}, sender={sender:contents,senderFrame:frame};
   const calls=[],handlers=new Map();
   const remove=installFullHandlers({handle:(k,v)=>handlers.set(k,v),removeHandler:k=>handlers.delete(k)},contents,{fullView:async(...a)=>{calls.push(a);return{ok:true};}});
-  assert.equal(handlers.size,5);assert(!handlers.has(FULL_PREFIX+"saveCase"));
+  assert.equal(handlers.size,9);assert(!handlers.has(FULL_PREFIX+"saveCase"));
   assert.equal((await handlers.get(FULL_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
   assert.equal((await handlers.get(FULL_PREFIX+"record")(sender,{caseId:CASE_ID})).code,"INVALID_REQUEST");
   assert.equal((await handlers.get(FULL_PREFIX+"snapshot")(sender,"extra")).code,"INVALID_REQUEST");
@@ -242,4 +242,81 @@ test("attachment record transaction rolls back when the encrypted original inser
     assert.equal(saved.case.revision,item.revision+1);
     assert.equal(vault.verify().imageCount,initial.images.length+1);
   }finally{vault.close();rmSync(paths.root,{recursive:true,force:true});}
+});
+
+test("generated multi-case commands isolate case revisions, originals, folders and navigation across restore and reopen", {skip:!api}, async()=>{
+  let root, selected;
+  let c=api.createSecureDesktopController({chooseDirectory:async()=>selected,
+    chooseTestFiles:async({directory})=>[join(directory,"generated-test-report.pdf")]});
+  const run=(action,...args)=>c.fullView(action,...args);
+  const metadata={name:"Test second case",category:"work",description:"Generated description",notes:"Generated notes"};
+  const request=(item,recordType,input,recordId=null)=>({caseId:item.id,baseRevision:item.revision,recordType,recordId,input});
+  try {
+    const created=await c.execute("create",password);root=join(realpathSync(tmpdir()),created.workspace);selected=root;
+    await c.execute("acknowledge");
+    const initial=await run("prepare"), first=structuredClone(initial.cases[0]);
+    await assert.rejects(run("case",{caseId:null,baseRevision:null,input:{...metadata,name:"Private case"}}),code("INVALID_REQUEST"));
+    let item=(await run("case",{caseId:null,baseRevision:null,input:metadata})).case;
+    assert.notEqual(item.id,CASE_ID);assert.equal(item.revision,1);assert.equal(item.name,metadata.name);
+    const originalSecond=structuredClone(item);
+    const folder=(await run("folder",{folderId:null,input:{name:"Test folder",description:"Generated folder",color:"#123456"}})).workspace.folders.find(f=>f.name==="Test folder");
+    assert(folder);
+    const editedFolder=(await run("folder",{folderId:folder.id,input:{name:"Test renamed folder",description:"Generated folder updated",color:"#654321"}})).workspace.folders.find(f=>f.id===folder.id);
+    assert.equal(editedFolder.name,"Test renamed folder");
+    const patched=(await run("folder",{folderId:folder.id,input:{description:"Generated folder patch"}})).workspace.folders.find(f=>f.id===folder.id);
+    assert.equal(patched.name,editedFolder.name);assert.equal(patched.color,editedFolder.color);assert.equal(patched.description,"Generated folder patch");
+    await assert.rejects(run("assignFolder",{caseId:item.id,baseRevision:item.revision,folderId:"unknown"}),code("INVALID_REQUEST"));
+    item=(await run("assignFolder",{caseId:item.id,baseRevision:item.revision,folderId:folder.id})).case;
+    assert.equal(item.folderId,folder.id);
+    await assert.rejects(run("case",{caseId:item.id,baseRevision:originalSecond.revision,input:metadata}),code("STALE_REVISION"));
+    item=(await run("case",{caseId:item.id,baseRevision:item.revision,input:{...metadata,name:"Test second case revised"}})).case;
+    const parties=await import("../../../src/components/caseDetail/partiesViewHelpers.js");
+    const partyInput=parties.formToPartyInput({...parties.createEmptyPartyForm?.(),displayName:"Test party",entityType:"person",roles:["witness"],status:"active",confidentiality:"normal"});
+    // Form helpers emit a restricted native party input with no renderer ID.
+    for(const k of Object.keys(partyInput)) if(partyInput[k]===undefined)delete partyInput[k];
+    const party=await run("record",request(item,"parties",partyInput));
+    item=party.case;assert.equal(item.parties[0].displayName,"Test party");
+    item=(await run("record",request(item,"parties",{...partyInput,displayName:"Test party edited"},party.recordId))).case;
+    assert.equal(item.parties[0].displayName,"Test party edited");
+    const ctx={caseId:item.id,baseRevision:item.revision,recordType:"documents",recordId:null};
+    const staged=(await run("stage",ctx)).attachments;assert.equal(staged.length,1);
+    const documentForm={id:"",title:"Test document",category:"other",documentDate:"2026-01-16",source:"Generated source",summary:"Generated summary",textContent:"Generated content",attachments:staged,linkedRecordIds:[],linkedPartyIds:[party.recordId],basedOnEvidenceIds:[],sequenceGroup:""};
+    await assert.rejects(run("record",request(item,"documents",{...documentForm,linkedRecordIds:[RECORD_ID]})),code("INVALID_LINK"));
+    const doc=await run("record",request(item,"documents",documentForm));item=doc.case;
+    assert.equal(item.documents[0].attachments[0].storage.imageId,staged[0].storage.imageId);
+    assert.equal((await run("original",staged[0].storage.imageId)).image.verified,true);
+    item=(await run("record",request(item,"documents",{...item.documents[0],title:"Test document edited"},doc.recordId))).case;
+    assert.equal(item.documents[0].title,"Test document edited");
+    const strategyForm={...structuredClone(defaults),title:"Test strategy",strategyType:"analysis",ownerPartyId:party.recordId,linkedRecordIds:[doc.recordId],linkedPartyIds:[party.recordId]};
+    const strategy=await run("record",intent(item,"strategy",strategyForm));item=strategy.case;
+    assert.equal(item.strategy[0].title,"Test strategy");
+    item=(await run("record",intent(item,"strategy",{...strategyForm,...item.strategy[0],title:"Test strategy edited"},strategy.recordId))).case;
+    assert.equal(item.strategy[0].title,"Test strategy edited");
+    const ledgerForm={id:"",category:"other",subType:"",label:"Test ledger",period:"",expectedAmount:"120",paidAmount:"20",currency:"EUR",dueDate:"",paymentDate:"",status:"planned",method:"bank_transfer",reference:"",counterparty:"",proofType:"other",proofStatus:"missing",notes:"",batchLabel:"",groupMode:"none",linkedRecordIds:[doc.recordId],linkedPartyIds:[party.recordId]};
+    const ledger=await run("record",request(item,"ledger",ledgerForm));item=ledger.case;
+    assert.equal(item.ledger[0].expectedAmount,120);assert.equal(item.ledger[0].paidAmount,20);
+    item=(await run("record",request(item,"ledger",{...ledgerForm,id:ledger.recordId,paidAmount:"50"},ledger.recordId))).case;
+    assert.equal(item.ledger[0].paidAmount,50);
+    await assert.rejects(run("navigation",{selectedCaseId:item.id,activeTab:"unknown"}),code("INVALID_REQUEST"));
+    await run("navigation",{selectedCaseId:item.id,activeTab:"ledger"});
+    const snapshot=await run("snapshot");
+    assert.deepEqual(snapshot.cases.find(x=>x.id===CASE_ID),first);
+    assert.deepEqual(snapshot.cases.find(x=>x.id===item.id),item);
+    assert.equal(snapshot.images.length,initial.images.length+1);
+    assert.equal(snapshot.workspace.selectedCaseId,item.id);
+    assert.equal(snapshot.workspace.activeTab,"ledger");
+    assert.equal(snapshot.workspace.folders.find(f=>f.id===folder.id).name,"Test renamed folder");
+    const status=await c.execute("status");assert.equal(status.caseCount,2);assert.equal(status.folderCount,snapshot.workspace.folders.length);
+    assert.equal(status.recordCounts.documents,1);assert.equal(status.recordCounts.parties,1);
+    const checkpoint=await c.execute("checkpoint");assert.equal(checkpoint.backup.verified,true);
+    assert.deepEqual(checkpoint.backup.caseRevisions,status.caseRevisions);
+    assert.equal(checkpoint.backup.workspaceRevision,status.workspaceRevision);
+    const restored=await c.execute("restorePassword",password);
+    assert.equal(restored.restored.logicalMatch,true);assert.equal(restored.restored.caseCount,2);assert.equal(restored.restored.originalsVerified,snapshot.images.length);
+    assert.deepEqual(restored.restored.caseRevisions,status.caseRevisions);
+    await c.execute("lock");await c.close();c=api.createSecureDesktopController({chooseDirectory:async()=>selected});
+    await c.execute("choose");await c.execute("unlockPassword",password);
+    const reopened=await run("prepare");
+    assert.deepEqual(reopened.cases,snapshot.cases);assert.deepEqual(reopened.workspace,snapshot.workspace);assert.deepEqual(reopened.images,snapshot.images);
+  } finally {await c.close();if(root)rmSync(root,{recursive:true,force:true});}
 });

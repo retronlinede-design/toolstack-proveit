@@ -1,4 +1,4 @@
-import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, savePilotRecord, stagePilotAttachments, discardPilotAttachments } from "./platform/runtime.js";
+import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
 import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
@@ -919,10 +919,10 @@ export default function ProveItApp() {
   const [rescueSnapshotRecoveryIgnored, setRescueSnapshotRecoveryIgnored] = useState(false);
   const rescueSnapshotTimerRef = useRef(null);
 
-  const showAppNotice = (tone, message) => {
+  const showAppNotice = useCallback((tone, message) => {
     if (!message) return;
     setAppNotice({ tone, message, id: `${Date.now()}-${Math.random().toString(36).slice(2)}` });
-  };
+  }, []);
 
   const toggleSettingsSection = (section) => {
     setSettingsExpandedSection((current) => {
@@ -1299,7 +1299,7 @@ export default function ProveItApp() {
         window.removeEventListener(eventName, resetAutoLockTimer);
       });
     };
-  }, [appLockState, appUnlocked]);
+  }, [appLockState, appUnlocked, showAppNotice]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1394,7 +1394,7 @@ export default function ProveItApp() {
   };
 
   const handleUpdateCase = async (updatedCase, options = {}) => {
-    if (desktopPilot) { showAppNotice("warning", "Only generated incident and evidence form saves are enabled."); return false; }
+    if (desktopPilot) { showAppNotice("warning", "Use the supported generated case and record editors to save changes."); return false; }
     try {
       const sequenceGroupMeta = options.sequenceGroupMeta || getSequenceGroupMetaForCase(updatedCase.id, readSequenceGroupMetaStore());
       const issueResult = normalizeCaseIssues(updatedCase, {
@@ -1707,7 +1707,6 @@ export default function ProveItApp() {
 
 
   const openLedgerModal = (preset = {}, ledgerId = null) => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const existingGroups = Array.from(new Set((selectedCase?.ledger || [])
       .map(item => item.batchLabel)
       .filter(label => label && label.trim() !== "")));
@@ -1846,9 +1845,10 @@ export default function ProveItApp() {
     const targetCase = cases.find(c => c.id === selectedCaseId);
     if (!targetCase) return false;
 
-    const updatedCase = upsertPartyInCase(targetCase, partyInput, editingPartyId);
+    let updatedCase = upsertPartyInCase(targetCase, partyInput, editingPartyId);
     try {
-      await saveCase(updatedCase, {
+      if (desktopPilot) updatedCase = await savePilotRecord({caseId:targetCase.id,baseRevision:targetCase.revision,recordType:"parties",recordId:editingPartyId,input:partyInput});
+      else await saveCase(updatedCase, {
         operation: editingPartyId ? "updateParty" : "createParty",
       });
       setCases(prev => prev.map(c => (c.id === updatedCase.id ? updatedCase : c)));
@@ -1861,6 +1861,7 @@ export default function ProveItApp() {
   }
 
   async function deleteParty(partyId) {
+    if (desktopPilot) { showAppNotice("warning", "Deletion is disabled in this desktop test."); return false; }
     if (!selectedCaseId || !partyId) return false;
 
     const targetCase = cases.find(c => c.id === selectedCaseId);
@@ -1889,7 +1890,6 @@ export default function ProveItApp() {
   }
 
   const openDocumentModal = (preset = {}, documentId = null, mode = "document", options = {}) => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     const nextForm = {
       ...EMPTY_DOCUMENT_FORM,
       ...preset,
@@ -1931,6 +1931,7 @@ export default function ProveItApp() {
   };
 
   const closeDocumentModal = (options = {}) => {
+    if (desktopPilot) void discardPilotAttachments().catch(() => {});
     if (!options.skipSequenceManagerRestore && documentOpenedFromSequenceManager?.onCancel) {
       documentOpenedFromSequenceManager.onCancel();
     }
@@ -2040,11 +2041,12 @@ export default function ProveItApp() {
     const documentInput = documentModalMode === "record"
       ? ensureRecordDocumentForm(documentForm)
       : documentForm;
-    const updatedCase = upsertDocumentEntryInCase(currentCase, documentInput, editingDocumentId);
+    let updatedCase = upsertDocumentEntryInCase(currentCase, documentInput, editingDocumentId);
     const newImageIds = getNewImageIdsForCaseUpdate(currentCase, updatedCase);
 
     try {
-      await saveCase(updatedCase);
+      if (desktopPilot) updatedCase = await savePilotRecord({caseId:currentCase.id,baseRevision:currentCase.revision,recordType:"documents",recordId:editingDocumentId,input:documentInput});
+      else await saveCase(updatedCase);
       setCases((prev) => prev.map((c) => (c.id === currentCase.id ? updatedCase : c)));
       if (documentOpenedFromSequenceManager?.onSaved) {
         const savedDocument = updatedCase.documents?.find((doc) => doc.id === (editingDocumentId || documentInput.id));
@@ -2062,7 +2064,7 @@ export default function ProveItApp() {
       }
     } catch (error) {
       console.error("Failed to save document entry", error);
-      if (newImageIds.length > 0) {
+      if (!desktopPilot && newImageIds.length > 0) {
         await deleteImages(newImageIds);
       }
       showAppNotice("error", error.message || "Could not save this document.");
@@ -2073,7 +2075,14 @@ export default function ProveItApp() {
   };
 
   const handleDocumentFiles = async (event) => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
+    if (desktopPilot) {
+      if (!selectedCase) return;
+      try {
+        const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,recordType:"documents",recordId:editingDocumentId});
+        setDocumentForm(prev => ({...prev,attachments:[...(prev.attachments || []),...staged]}));
+      } catch (error) { showAppNotice("error",error.message || "Could not select test files."); }
+      return;
+    }
     const files = Array.from(event.target.files || []);
     if (!files.length) return;
     showFileSizeWarnings(files);
@@ -2094,6 +2103,7 @@ export default function ProveItApp() {
   };
 
   const removeDocumentAttachment = (attachmentId) => {
+    if (desktopPilot) return;
     setDocumentForm((prev) => ({
       ...prev,
       attachments: (prev.attachments || []).filter((file) => file.id !== attachmentId),
@@ -2127,10 +2137,11 @@ export default function ProveItApp() {
     const currentCase = cases.find(c => c.id === selectedCaseId);
     if (!currentCase) return;
 
-    const updatedCase = upsertLedgerEntryInCase(currentCase, ledgerForm, editingLedgerId);
+    let updatedCase = upsertLedgerEntryInCase(currentCase, ledgerForm, editingLedgerId);
 
     try {
-      await saveCase(updatedCase);
+      if (desktopPilot) updatedCase = await savePilotRecord({caseId:currentCase.id,baseRevision:currentCase.revision,recordType:"ledger",recordId:editingLedgerId,input:ledgerForm});
+      else await saveCase(updatedCase);
       setCases((prev) => prev.map((c) => (c.id === currentCase.id ? updatedCase : c)));
     } catch (error) {
       console.error("Failed to save ledger entry", error);
@@ -2494,10 +2505,16 @@ export default function ProveItApp() {
       }
     : undefined;
 
-  const createFolder = () => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
+  const createFolder = async () => {
     const name = folderNameInput.trim();
     if (!name) return;
+    if (desktopPilot) {
+      try {
+        const {workspace} = await savePilotManagement("folder", {folderId:null,input:{name,description:"",color:""}});
+        setCaseFolders(workspace.folders); setFolderNameInput("");
+      } catch (error) { showAppNotice("error",error.message || "Could not create folder."); }
+      return;
+    }
     const now = new Date().toISOString();
     setCaseFolders((prev) => [
       ...prev,
@@ -2513,8 +2530,17 @@ export default function ProveItApp() {
     setFolderNameInput("");
   };
 
-  const updateFolder = (folderId, patch = {}) => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
+  const updateFolder = async (folderId, patch = {}) => {
+    if (desktopPilot) {
+      const current = caseFolders.find(f => f.id === folderId);
+      if (!current) return;
+      const input = patch;
+      try {
+        const {workspace} = await savePilotManagement("folder",{folderId,input});
+        setCaseFolders(workspace.folders);
+      } catch (error) { showAppNotice("error",error.message || "Could not update folder."); }
+      return;
+    }
     setCaseFolders((prev) =>
       prev.map((item) =>
         item.id === folderId
@@ -2559,6 +2585,13 @@ export default function ProveItApp() {
   const moveCaseToFolder = async (caseItem, folderId) => {
     if (!caseItem) return;
     const normalizedFolderId = folderId === "unfiled" ? null : folderId;
+    if (desktopPilot) {
+      try {
+        const {case: saved} = await savePilotManagement("assignFolder",{caseId:caseItem.id,baseRevision:caseItem.revision,folderId:normalizedFolderId});
+        setCases(prev => prev.map(c => c.id === saved.id ? saved : c));
+      } catch (error) { showAppNotice("error",error.message || "Could not move case."); }
+      return;
+    }
     const updatedCase = {
       ...caseItem,
       folderId: normalizedFolderId,
@@ -2657,7 +2690,7 @@ export default function ProveItApp() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [showAppNotice]);
 
   // Load images when a case is selected
   useEffect(() => {
@@ -2759,6 +2792,12 @@ export default function ProveItApp() {
   useEffect(() => {
     localStorage.setItem("toolstack.proveit.v1.activeTab", activeTab);
   }, [activeTab]);
+
+  useEffect(() => {
+    if (desktopPilot && !loadingCases) {
+      void savePilotManagement("navigation",{selectedCaseId,activeTab}).catch(error => showAppNotice("warning", error.message || "Could not save navigation."));
+    }
+  }, [selectedCaseId,activeTab,loadingCases,showAppNotice]);
 
   const exportSelectedCaseBackup = async () => {
     if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
@@ -3150,7 +3189,7 @@ export default function ProveItApp() {
   };
 
   const createDefaultCase = async () => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
+    if (desktopPilot) { openCreateCaseModal(); return; }
     const newCase = {
       id: generateId(),
       name: `New Case ${cases.length + 1}`,
@@ -3182,6 +3221,21 @@ export default function ProveItApp() {
   };
 
   const handleSaveCase = async () => {
+    if (desktopPilot) {
+      try {
+        const {case: saved} = await savePilotManagement("case", {
+          caseId: editingCase?.id || null, baseRevision: editingCase?.revision || null,
+          input: {name: form.name, category: normalizeCategory(form.category === "custom" ? form.customCategory : form.category), notes: form.notes || "", description: form.description || ""},
+        });
+        setCases(prev => editingCase ? prev.map(c => c.id === saved.id ? saved : c) : [saved, ...prev]);
+        if (!editingCase) { setSelectedCaseId(saved.id); setActiveTab("overview"); }
+        setShowCreate(false);
+        setEditingCase(null);
+        setForm({ name: "", category: "general", customCategory: "", notes: "", description: "" });
+        showAppNotice("success", "Case saved to encrypted workspace.");
+      } catch (error) { showAppNotice("error", error.message || "Could not save this case."); }
+      return;
+    }
     if (editingCase) {
       const updatedCase = {
         ...editingCase,
@@ -3280,14 +3334,12 @@ export default function ProveItApp() {
   };
 
   const openCreateCaseModal = () => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setEditingCase(null);
     setForm({ name: "", category: "general", customCategory: "", notes: "", description: "" });
     setShowCreate(true);
   };
 
   const openEditCaseModal = (caseItem) => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setEditingCase(caseItem);
     setForm({
       name: caseItem.name,
@@ -3300,7 +3352,7 @@ export default function ProveItApp() {
   };
 
   const openRecordModal = (type, initialFormState = {}) => {
-    if (desktopPilot && !["incidents", "evidence"].includes(type)) { showAppNotice("warning", "Only generated incident and evidence editing is enabled."); return; }
+    if (desktopPilot && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
     const initialLinkedEvidenceIds = Array.isArray(initialFormState.linkedEvidenceIds) ? initialFormState.linkedEvidenceIds : [];
     setRecordType(type);
     setEditingRecord(null);
@@ -3327,7 +3379,7 @@ export default function ProveItApp() {
   };
 
   const openEditRecordModal = (type, item, options = {}) => {
-    if (desktopPilot && !["incidents", "evidence"].includes(type)) { showAppNotice("warning", "Only generated incident and evidence editing is enabled."); return; }
+    if (desktopPilot && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
     const currentRecord = item?.id && Array.isArray(selectedCase?.[type])
       ? selectedCase[type].find((record) => record.id === item.id) || item
       : item;
@@ -3372,7 +3424,7 @@ export default function ProveItApp() {
 
 const handleRecordFiles = async (event) => {
   if (desktopPilot) {
-    if (!selectedCase || !["incidents","evidence"].includes(recordType)) return;
+    if (!selectedCase || !["incidents","evidence","strategy"].includes(recordType)) return;
     try {
       const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,
         recordType,recordId:editingRecord?.id || null});
@@ -4259,7 +4311,6 @@ const handleRecordFiles = async (event) => {
             type="button"
             title={sidebarCollapsed ? "New Case" : undefined}
             aria-label="New Case"
-            disabled={desktopPilot}
             onClick={() => { openCreateCaseModal(); setMobileSidebarOpen(false); }}
             className="proveit-sidebar-new-case"
           >
@@ -4280,7 +4331,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        <strong>Encrypted desktop integration test — generated data only.</strong> Browse the full case interface. Create or edit incidents and evidence with titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary file uploads, deletion, new cases, other writes and browser backups are disabled. Navigation and layout preferences are session-only. Close this window to lock or back up using the secure dashboard.
+        <strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.
       </section>}
       {appNotice ? (
         <div
@@ -4863,8 +4914,11 @@ const handleRecordFiles = async (event) => {
                           <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-neutral-500">Name</span>
                           <input
                             type="text"
-                            value={folder.name}
-                            onChange={(event) => updateFolder(folder.id, { name: event.target.value })}
+                            key={desktopPilot ? folder.name : undefined}
+                            value={desktopPilot ? undefined : folder.name}
+                            defaultValue={desktopPilot ? folder.name : undefined}
+                            onBlur={desktopPilot ? event => { if (event.target.value !== folder.name) updateFolder(folder.id, { name: event.target.value }); } : undefined}
+                            onChange={desktopPilot ? undefined : event => updateFolder(folder.id, { name: event.target.value })}
                             className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-colors focus:border-lime-500"
                           />
                         </label>
@@ -4889,8 +4943,11 @@ const handleRecordFiles = async (event) => {
                       <label className="mt-3 block">
                         <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-neutral-500">Description</span>
                         <textarea
-                          value={folder.description || ""}
-                          onChange={(event) => updateFolder(folder.id, { description: event.target.value })}
+                          key={desktopPilot ? folder.description : undefined}
+                          value={desktopPilot ? undefined : folder.description || ""}
+                          defaultValue={desktopPilot ? folder.description || "" : undefined}
+                          onBlur={desktopPilot ? event => { if (event.target.value !== (folder.description || "")) updateFolder(folder.id, { description: event.target.value }); } : undefined}
+                          onChange={desktopPilot ? undefined : event => updateFolder(folder.id, { description: event.target.value })}
                           rows={2}
                           placeholder="Optional short description"
                           className="w-full resize-y rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-colors focus:border-lime-500"
@@ -6027,10 +6084,10 @@ const handleRecordFiles = async (event) => {
                   
                   <button
                     type="button"
-                    onClick={() => document.getElementById('document-attachments-input').click()}
+                    onClick={() => desktopPilot ? handleDocumentFiles() : document.getElementById('document-attachments-input').click()}
                     className="mb-3 rounded-xl border border-lime-500 bg-white px-4 py-2 text-xs font-bold text-neutral-800 shadow-sm hover:bg-lime-50 transition-all active:scale-95"
                   >
-                    Attach Document
+                    {desktopPilot ? "Select test files" : "Attach Document"}
                   </button>
 
                   {documentForm.attachments?.length > 0 ? (
@@ -6043,6 +6100,7 @@ const handleRecordFiles = async (event) => {
                           </div>
                           <button
                             type="button"
+                            disabled={desktopPilot}
                             onClick={() => removeDocumentAttachment(att.id)}
                             className="shrink-0 rounded-lg border border-neutral-300 bg-white px-2 py-1 text-[10px] font-bold text-red-600 shadow-sm hover:bg-red-50 transition-colors"
                           >

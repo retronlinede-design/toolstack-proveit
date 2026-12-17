@@ -6,6 +6,7 @@ import { join, basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { assert, unlockEnvelope } from "../securityPrimitives.mjs";
 import { createEncryptedWorkspaceAdapter, WORKSPACE_KEY_FORMAT } from "../encryptedWorkspaceProvider.mjs";
+import { CASE_ID } from "./caseWorkspace.mjs";
 import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
 
 export const DB = "workspace.sqlite";
@@ -97,7 +98,7 @@ export async function createBundle(vault, paths, keyPayload) {
       try { renameSync(target, join(paths.checkpointDirectory, "rejected-" + id)); } catch { /* never delete earlier generations */ }
       throw error;
     }
-    return { path: target, revision: snapshot.cases[0].revision, bytes: files[DB].size };
+    return { path: target, revision: snapshot.cases.find(c=>c.id===CASE_ID)?.revision ?? null, caseRevisions:snapshot.cases.map(c=>({id:c.id,revision:c.revision})), workspaceRevision:snapshot.workspace.revision, bytes: files[DB].size };
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
     throw error;
@@ -128,7 +129,7 @@ export async function restoreCheck({ path, keyPayload, activeVault, credentials 
     const logicalMatch = manifest.logicalSha256 !== undefined;
     if(logicalMatch) assert(logicalDigest(checked) === manifest.logicalSha256, "Restored records or all-original digest differs.");
     assert(isDeepStrictEqual(await describe(activeVault), before), "Active workspace changed.");
-    return { verified: true, revision: checked.cases[0].revision, originalsVerified: checked.images.length, logicalMatch };
+    return { verified: true, revision: checked.cases.find(c=>c.id===CASE_ID)?.revision ?? null, workspaceRevision:checked.workspace.revision, originalsVerified: checked.images.length, caseCount:checked.cases.length, caseRevisions:checked.cases.map(c=>({id:c.id,revision:c.revision})), logicalMatch };
   } finally {
     restored?.close();
     rmSync(target.root, { recursive: true, force: true });

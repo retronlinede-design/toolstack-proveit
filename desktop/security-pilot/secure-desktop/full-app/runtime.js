@@ -1,7 +1,7 @@
 import { invoke } from "./bridge.js";
 export const desktopPilot = true;
-// Session-only preferences: no access to Web Storage. Workspace data is seeded
-// from the unlocked encrypted vault. Durable metadata writing comes later.
+// No Web Storage. Workspace metadata and active navigation are saved via
+// named native actions; other appearance preferences remain session-only.
 function memoryPort() {
   const values = new Map();
   return Object.freeze({
@@ -20,6 +20,7 @@ export function seedWorkspace(state) {
 export async function readDiagnosticImages() { return (await invoke("snapshot")).images; }
 export async function stagePilotAttachments(context) { return (await invoke("stage",context)).attachments; }
 export async function discardPilotAttachments() { await invoke("discard"); }
+export async function savePilotManagement(action,payload) { return invoke(action,payload); }
 export async function savePilotRecord(request) { return (await invoke("record", request)).case; }
 
 export async function readBrowserDatabaseDiagnostics() { throw new Error("Browser diagnostics are unavailable in the encrypted desktop."); }

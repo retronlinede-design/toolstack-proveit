@@ -7,5 +7,9 @@ if (process.isMainFrame) {
     record: payload => invoke("record", payload),
     stage: context => invoke("stage",context),
     discard: () => invoke("discard"),
+    case: payload => invoke("case",payload),
+    folder: payload => invoke("folder",payload),
+    assignFolder: payload => invoke("assignFolder",payload),
+    navigation: payload => invoke("navigation",payload),
   }));
 }

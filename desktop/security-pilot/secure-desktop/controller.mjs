@@ -10,6 +10,7 @@ import { DB, PASSWORD, RECOVERY, READY, MARKER, PREFIX, regularFile, writeExclus
 
 const READY_FORMAT = "PROVEIT-06A-SYNTHETIC-READY-v1";
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
+import { readGeneratedCases } from "./generatedWorkspace.mjs";
 import { createAttachmentDraft, verifyGeneratedOriginal } from "./generatedAttachments.mjs";
 import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
 import { CASE_ID, RECORD_ID, TITLES, executeCaseAction, validateCaseArgs } from "./caseWorkspace.mjs";
@@ -71,20 +72,22 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     // Locked status may never expose record counts, metadata, originals or keys.
     if (!vault || recoveryPending) return base;
     const info = vault.verify();
-    const [item] = await vault.repository.getAllCases();
+    const cases=await readGeneratedCases(vault);
+    const item=cases.find(c=>c.id===CASE_ID);
     const fixture = item?.incidents?.find(x => x.id === RECORD_ID);
     const sampleAttachments = {image:0,pdf:0,text:0,word:0};
-    for (const id of item ? collectEmbeddedCaseImageIds(item) : []) {
+    for (const id of new Set(cases.flatMap(c=>[...collectEmbeddedCaseImageIds(c)]))) {
       if (!id.startsWith("generated-07b-")) continue;
       const verified = await verifyGeneratedOriginal(id,await vault.repository.getImageById(id));
       const key = {"image/png":"image","application/pdf":"pdf","text/plain":"text","application/vnd.openxmlformats-officedocument.wordprocessingml.document":"word"}[verified.dataUrl.split(";")[0].slice(5)];
       if(key)sampleAttachments[key]++;
     }
-    return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: item?.incidents?.length || 0,
+    return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: info.recordCounts.incidents,
       ...(fixture && TITLES.includes(fixture.title) ? { caseView: { generatedTitle: fixture.title, evidenceCount: item?.evidence?.length || 0 } } : {}),
-      sampleAttachments, originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: item?.evidence?.length || 0, missingReferences: info.currentMissingReferences,
+      sampleAttachments, originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: info.recordCounts.evidence,
+      recordCounts:info.recordCounts, folderCount:info.folderCount, workspaceRevision:info.workspaceRevision, caseRevisions:cases.map(c=>({id:c.id,revision:c.revision})), missingReferences: info.currentMissingReferences,
       canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
-      backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, bytes: backup.bytes ?? null } : null,
+      backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, workspaceRevision:backup.workspaceRevision ?? null, caseRevisions:backup.caseRevisions ?? null, bytes: backup.bytes ?? null } : null,
       restored: restored || null };
   }
   function lock() {
@@ -106,8 +109,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       const payload = await unlockEnvelope(join(paths.root, envelope), credentials, WORKSPACE_KEY_FORMAT);
       opened = createEncryptedWorkspaceAdapter(payload).open(paths.databasePath);
       opened.verify(); // Fail closed on DB corruption before session unlock.
-      const [item, ...others] = await opened.repository.getAllCases();
-      assert(!others.length && (!item || item.id === CASE_ID), "Not a 06A generated workspace.");
+      await readGeneratedCases(opened);
       const latest = checkpointCandidates(paths)[0];
       vault = opened; opened = undefined; keyPayload = payload; failedAttempts = 0; blockedUntil = 0;
       backup = latest ? { path: latest.path, verified: false } : undefined;
@@ -172,7 +174,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     async lock() { requireState(vault, "LOCKED"); lock(); return status("Workspace locked. Credentials required."); },
     async saveSample() {
       requireUnlocked();
-      const current = (await vault.repository.getAllCases())[0];
+      const current = (await readGeneratedCases(vault)).find(c=>c.id===CASE_ID);
       const incidents = current?.incidents || [];
       requireState(incidents.length < MAX_INCIDENTS, "SAMPLE_LIMIT");
       const id = randomUUID(), n = incidents.length + 1, imageId = "generated-image-" + id;
@@ -183,7 +185,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
           incidents: [...incidents, { id: "generated-incident-" + id, title: "Generated incident " + n,
             attachments: [{ id: "generated-attachment-" + id, name: "generated-" + n + ".txt", size: bytes.length, storage: { type: "indexeddb", imageId } }] }] }],
         images: [{ id: imageId, dataUrl: "data:application/octet-stream;base64," + bytes.toString("base64") }],
-        workspace: { ...state, folders: [{ id: "generated-folder", name: "Generated validation folder" }], selectedCaseId: CASE_ID, activeTab: "incidents" },
+        workspace: { ...state, folders: state.folders.some(f=>f.id==="generated-folder")?state.folders:[...state.folders,{ id: "generated-folder", name: "Generated validation folder" }], selectedCaseId: CASE_ID, activeTab: "incidents" },
         expectedWorkspaceRevision: state.revision, commandId: randomUUID(),
       });
       return status("Generated record and original saved together.");
@@ -197,10 +199,11 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     async verifyBackup() {
       requireUnlocked(); requireState(backup, "NO_BACKUP");
       const revision = backup.revision ?? null;
+      const caseRevisions = backup.caseRevisions ?? null;
       backup = { path: backup.path, verified: false }; restored = undefined;
       const manifest = await verifyBundle(backup.path);
       const verification = createEncryptedWorkspaceAdapter(keyPayload).verify(join(backup.path, DB));
-      backup = { path: backup.path, bytes: manifest.files[DB].size, verified: true, revision, workspaceRevision: verification.workspaceRevision };
+      backup = { path: backup.path, bytes: manifest.files[DB].size, verified: true, revision, caseRevisions, workspaceRevision: verification.workspaceRevision };
       return status("Backup ciphertext and database integrity verified.");
     },
     restorePassword: password => doRestore({ password }),
@@ -229,6 +232,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     return serial(async () => {
       requireUnlocked();
       validateCaseArgs(action, args);
+      await readGeneratedCases(vault);
       return executeCaseAction(vault, action, ...args);
     });
   }

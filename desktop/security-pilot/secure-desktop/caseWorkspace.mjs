@@ -21,8 +21,7 @@ export function validateCaseArgs(action, args) {
 }
 async function readCase(vault) {
   const cases = await vault.repository.getAllCases();
-  if (cases.length > 1 || cases.some(c => c.id !== CASE_ID)) fail("INVALID_WORKSPACE");
-  return cases[0];
+  return cases.find(c=>c.id===CASE_ID);
 }
 function ensureFixture(item) {
   if (!item || item.incidents?.filter(x => x.id === RECORD_ID).length !== 1 || !item.evidence?.some(x => x.id === EVIDENCE_ID)) fail("FIXTURE_MISSING");

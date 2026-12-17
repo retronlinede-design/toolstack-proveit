@@ -15,6 +15,7 @@ export async function readDiagnosticImages() {
 }
 export async function stagePilotAttachments() { throw new Error("Desktop operation unavailable."); }
 export async function discardPilotAttachments() { throw new Error("Desktop operation unavailable."); }
+export async function savePilotManagement() { throw new Error("Desktop operation unavailable."); }
 export async function savePilotRecord() { throw new Error("Desktop operation unavailable."); }
 
 export async function readBrowserDatabaseDiagnostics() {
