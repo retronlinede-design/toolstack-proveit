@@ -1,6 +1,6 @@
-// STORAGE-07A: one generated encrypted case; real ProveIt record editor intent.
-// No authority to create/delete cases, import files, or write raw case JSON.
-import { randomUUID, createHash } from "node:crypto";
+// STORAGE-07B: one generated encrypted case; native, bounded record and sample file intents.
+// No authority to create/delete cases, import arbitrary files, or write raw case JSON.
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { normalizeStoredCase } from "../../../src/domain/caseNormalization.js";
 import { upsertRecordInCase } from "../../../src/domain/caseDomain.js";
@@ -8,6 +8,7 @@ import { normalizeCaseIssues } from "../../../src/domain/issueDomain.js";
 import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
 import { validateStoredCaseForNormalization } from "../../../src/backup/importPreflight.js";
 import { CASE_ID, executeCaseAction } from "./caseWorkspace.mjs";
+import { verifyGeneratedOriginal } from "./generatedAttachments.mjs";
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const validId = id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
 const plain = v => v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
@@ -20,13 +21,17 @@ function bounded(value, depth = 0) {
   if (!plain(value)) return false;
   return Object.keys(value).length <= 70 && Object.entries(value).every(([k,v]) => !["__proto__","constructor","prototype","dataUrl","backupDataUrl","file","base64","binary"].includes(k) && bounded(v,depth+1));
 }
+function validContext(p) {
+  return plain(p) && p.caseId === CASE_ID && ["incidents","evidence"].includes(p.recordType) &&
+    (p.recordId === null || validId(p.recordId)) && Number.isSafeInteger(p.baseRevision) && p.baseRevision >= 1;
+}
 export function validateFullArgs(action, args) {
-  if (!["prepare","snapshot","original","record"].includes(action) || args.length !== (["original","record"].includes(action) ? 1 : 0)) fail("INVALID_REQUEST");
+  if (!["prepare","snapshot","original","record","stage","discard"].includes(action) || args.length !== (["original","record","stage"].includes(action) ? 1 : 0)) fail("INVALID_REQUEST");
   if (action === "original" && !validId(args[0])) fail("INVALID_REQUEST");
+  if (action === "stage" && (!validContext(args[0]) || Object.keys(args[0]).sort().join(",") !== "baseRevision,caseId,recordId,recordType")) fail("INVALID_REQUEST");
   if (action === "record") {
     const p = args[0];
-    if (!plain(p) || Object.keys(p).sort().join(",") !== "baseRevision,caseId,input,recordId,recordType" || p.caseId !== CASE_ID ||
-        !["incidents","evidence"].includes(p.recordType) || !(p.recordId === null || validId(p.recordId)) || !Number.isSafeInteger(p.baseRevision) || p.baseRevision < 1 ||
+    if (!validContext(p) || Object.keys(p).sort().join(",") !== "baseRevision,caseId,input,recordId,recordType" ||
         !plain(p.input) || !bounded(p.input) || JSON.stringify(p.input).length > 100000 || Object.keys(p.input).some(k => !fields.has(k))) fail("INVALID_REQUEST");
     if (typeof p.input.title !== "string" || !/^(Generated|Test)\b/i.test(p.input.title.trim()) || p.input.title.trim().length > 200) fail("TEST_TITLE");
     if (p.input.createFollowUpTask || p.input.followUpTaskTitle) fail("INVALID_REQUEST");
@@ -38,8 +43,9 @@ async function onlyCase(vault) {
   return cases[0];
 }
 function ids(item, type) { return (item[type] || []).map(x => x.id).sort(); }
-function assertSameOriginals(before, after) {
-  if (!equal([...collectEmbeddedCaseImageIds(before)].sort(),[...collectEmbeddedCaseImageIds(after)].sort())) fail("ATTACHMENTS_DISABLED");
+function assertOriginals(before, after, added=[]) {
+  const expected=[...collectEmbeddedCaseImageIds(before),...added].sort();
+  if (!equal(expected,[...collectEmbeddedCaseImageIds(after)].sort())) fail("ATTACHMENTS_DISABLED");
 }
 function requireLinks(input, key, values) {
   if (!Array.isArray(input[key] || []) || (input[key] || []).some(id => !values.has(id))) fail("INVALID_LINK");
@@ -52,26 +58,26 @@ async function snapshot(vault) {
   for (const id of collectEmbeddedCaseImageIds(item)) {
     const original = await vault.repository.getImageById(id); // native checksum check
     if (!original) continue;
-    if (typeof original.dataUrl !== "string" || original.dataUrl.length > 65536 ||
-        !/^data:(text\/plain|application\/octet-stream);base64,/.test(original.dataUrl) ||
-        !Buffer.from(original.dataUrl.split(",")[1],"base64").toString("utf8").startsWith("PROVEIT-06")) fail("ORIGINAL_FAILED");
-    // Real case diagnostics require actual payload, not a fake present flag.
-    images.push({id,dataUrl:original.dataUrl});
+    const verified=await verifyGeneratedOriginal(id,original);
+    // Actual verified payloads for existing case diagnostic integrity checks.
+    images.push(verified);
   }
   return { syntheticOnly: true, cases: [item],
     workspace: { folders: state.folders, quickCaptures: state.quickCaptures, sequenceGroupMeta: state.sequenceGroupMeta,
       selectedCaseId: state.selectedCaseId, activeTab: state.activeTab },
     images, diagnostics: await vault.repository.getStorageDiagnostics(), inventory: await vault.repository.readAttachmentInventory() };
 }
-export async function executeFullAction(vault, action, ...args) {
+export async function executeFullAction(vault, draft, action, ...args) {
   validateFullArgs(action,args);
+  if (action === "discard") { draft.clear(); return {discarded:true}; }
   if (action === "prepare") {
+    draft.clear();
     // Explicit opening of generated test app prepares existing synthetic fixture
     // and canonicalizes legacy 06A/06B records once. No user-data import.
     await executeCaseAction(vault,"prepare");
     const current = await onlyCase(vault);
     const normalized = normalizeStoredCase(current);
-    assertSameOriginals(current,normalized);
+    assertOriginals(current,normalized);
     for (const field of ["incidents","evidence","documents","strategy","ledger","tasks","parties","watchItems"]) {
       if (!equal(ids(current,field),ids(normalized,field))) fail("INVALID_WORKSPACE");
     }
@@ -84,23 +90,24 @@ export async function executeFullAction(vault, action, ...args) {
     const [id] = args;
     if (!collectEmbeddedCaseImageIds(current).has(id)) fail("INVALID_REQUEST");
     const image = await vault.repository.getImageById(id);
-    if (!image || typeof image.dataUrl !== "string" || image.dataUrl.length > 65536 || !/^data:(text\/plain|application\/octet-stream);base64,/.test(image.dataUrl)) fail("ORIGINAL_FAILED");
-    const bytes = Buffer.from(image.dataUrl.split(",")[1],"base64");
-    if (!bytes.toString("utf8").startsWith("PROVEIT-06")) fail("ORIGINAL_FAILED");
-    return {image:{id,dataUrl:image.dataUrl,verified:true,sha256:createHash("sha256").update(bytes).digest("hex")}};
+    return {image:await verifyGeneratedOriginal(id,image)};
   }
-  const { baseRevision, recordId, recordType, input } = args[0];
+  const context=args[0];
+  const { baseRevision, recordId, recordType, input } = context;
   if (current.revision !== baseRevision) fail("STALE_REVISION");
   const existing = recordId === null ? null : current[recordType].find(r=>r.id===recordId);
   if (recordId !== null && !existing) fail("INVALID_REQUEST");
-  if (input.id && input.id !== recordId) fail("INVALID_REQUEST");
   if (!existing && current[recordType].length >= 20) fail("SAMPLE_LIMIT");
-  // No new, removed, replaced or imported originals in this increment.
-  const attachments = existing?.attachments || [];
-  if (!equal(input.attachments,attachments)) fail("ATTACHMENTS_DISABLED");
+  const previousAttachments = existing?.attachments || [];
+  if (action === "stage") return {attachments:await draft.stage(context,previousAttachments.length,vault.verify().imageCount)};
+  if (input.id && input.id !== recordId) fail("INVALID_REQUEST");
+  // Existing originals cannot be removed/replaced; additions must be exact
+  // native staged descriptors bound to this record and revision.
+  const attachments=input.attachments;
+  const originals=draft.reconcile(context,previousAttachments,attachments);
   const existingDigital = existing?.availability?.digital?.files || [];
-  if (Object.hasOwn(input,"files") && !equal(input.files,recordType === "evidence" ? existingDigital : [])) fail("ATTACHMENTS_DISABLED");
-  if (recordType === "evidence" && !equal(input.availability?.digital?.files || [],existingDigital)) fail("ATTACHMENTS_DISABLED");
+  if (Object.hasOwn(input,"files") && !equal(input.files,recordType === "evidence" ? (originals.length ? attachments : existingDigital) : [])) fail("ATTACHMENTS_DISABLED");
+  if (recordType === "evidence" && !equal(input.availability?.digital?.files || [],originals.length ? attachments : existingDigital)) fail("ATTACHMENTS_DISABLED");
   requireLinks(input,"linkedIncidentIds",new Set(ids(current,"incidents")));
   requireLinks(input,"linkedEvidenceIds",new Set(ids(current,"evidence")));
   requireLinks(input,"linkedPartyIds",new Set(ids(current,"parties")));
@@ -121,11 +128,19 @@ export async function executeFullAction(vault, action, ...args) {
   const issues = normalizeCaseIssues(changed,{sequenceGroupMeta:vault.readWorkspace().sequenceGroupMeta[current.id] || {}});
   if (issues.conflicts.length) fail("INVALID_LINK");
   const candidate = issues.caseData;
-  assertSameOriginals(current,candidate);
+  assertOriginals(current,candidate,originals.map(x=>x.id));
   const expected = [...ids(current,recordType),...(!existing?[safeInput.id]:[])].sort();
   if (!equal(ids(candidate,recordType),expected)) fail("INVALID_REQUEST");
-  await vault.repository.saveCase(candidate,{commandId:randomUUID()});
+  // Single encrypted transaction: neither a partial record nor orphan original
+  // may survive a failure. Never use the browser's standalone saveImage flow.
+  await vault.repository.saveCasesAndImages([candidate],originals.map(x=>({...x,evidenceId:safeInput.id})),{commandId:randomUUID()});
   const persisted = await onlyCase(vault);
   if (persisted.revision !== candidate.revision || !equal(persisted,candidate)) fail("CHECK_FAILED");
+  for (const original of originals) {
+    const readback=await vault.repository.getImageById(original.id);
+    if (readback?.dataUrl!==original.dataUrl) fail("CHECK_FAILED");
+    await verifyGeneratedOriginal(original.id,readback);
+  }
+  draft.clear();
   return {case:persisted,recordId:safeInput.id};
 }

@@ -10,6 +10,8 @@ import { DB, PASSWORD, RECOVERY, READY, MARKER, PREFIX, regularFile, writeExclus
 
 const READY_FORMAT = "PROVEIT-06A-SYNTHETIC-READY-v1";
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
+import { createAttachmentDraft, verifyGeneratedOriginal } from "./generatedAttachments.mjs";
+import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
 import { CASE_ID, RECORD_ID, TITLES, executeCaseAction, validateCaseArgs } from "./caseWorkspace.mjs";
 const MARKER_TEXT = "PROVEIT SYNTHETIC ENCRYPTED WORKSPACE ONLY v1\n";
 const MAX_INCIDENTS = 20;
@@ -58,7 +60,8 @@ function checkpointCandidates(paths) {
     .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
     .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
 }
-export function createSecureDesktopController({ chooseDirectory = async () => null, copyToClipboard = () => {} } = {}) {
+export function createSecureDesktopController({ chooseDirectory = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
+  const draft = createAttachmentDraft(chooseTestFiles);
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
   let failedAttempts = 0, blockedUntil = 0;
 
@@ -70,14 +73,22 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     const info = vault.verify();
     const [item] = await vault.repository.getAllCases();
     const fixture = item?.incidents?.find(x => x.id === RECORD_ID);
+    const sampleAttachments = {image:0,pdf:0,text:0,word:0};
+    for (const id of item ? collectEmbeddedCaseImageIds(item) : []) {
+      if (!id.startsWith("generated-07b-")) continue;
+      const verified = await verifyGeneratedOriginal(id,await vault.repository.getImageById(id));
+      const key = {"image/png":"image","application/pdf":"pdf","text/plain":"text","application/vnd.openxmlformats-officedocument.wordprocessingml.document":"word"}[verified.dataUrl.split(";")[0].slice(5)];
+      if(key)sampleAttachments[key]++;
+    }
     return { ...base, encrypted: true, verified: info.verified, caseCount: info.caseCount, incidentCount: item?.incidents?.length || 0,
       ...(fixture && TITLES.includes(fixture.title) ? { caseView: { generatedTitle: fixture.title, evidenceCount: item?.evidence?.length || 0 } } : {}),
-      originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: item?.evidence?.length || 0, missingReferences: info.currentMissingReferences,
+      sampleAttachments, originalCount: info.imageCount, revision: item?.revision || 0, evidenceCount: item?.evidence?.length || 0, missingReferences: info.currentMissingReferences,
       canSave: (item?.incidents?.length || 0) < MAX_INCIDENTS,
       backup: backup ? { verified: backup.verified === true, revision: backup.revision ?? null, bytes: backup.bytes ?? null } : null,
       restored: restored || null };
   }
   function lock() {
+    draft.clear();
     // Drop adapter and key references only after successful native close.
     if (vault) vault.close();
     vault = undefined; keyPayload = undefined; recoveryPending = false; backup = undefined; restored = undefined;
@@ -225,7 +236,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     return serial(async () => {
       requireUnlocked();
       validateFullArgs(action,args);
-      return executeFullAction(vault,action,...args);
+      return executeFullAction(vault,draft,action,...args);
     });
   }
   return Object.freeze({ execute, caseView, fullView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; lock(); } });

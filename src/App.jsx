@@ -1,4 +1,4 @@
-import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, savePilotRecord } from "./platform/runtime.js";
+import { localStorage, sessionStorage, desktopPilot, readDiagnosticImages, savePilotRecord, stagePilotAttachments, discardPilotAttachments } from "./platform/runtime.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
 import { collectEmbeddedCaseImageIds } from "./storage/attachmentInventory.js";
@@ -3351,6 +3351,7 @@ export default function ProveItApp() {
   };
 
   const closeRecordModal = (options = {}) => {
+    if (desktopPilot) void discardPilotAttachments().catch(() => {});
     if (!options.skipSequenceManagerRestore && recordOpenedFromSequenceManager?.onCancel) {
       recordOpenedFromSequenceManager.onCancel();
     }
@@ -3370,7 +3371,22 @@ export default function ProveItApp() {
   };
 
 const handleRecordFiles = async (event) => {
-    if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
+  if (desktopPilot) {
+    if (!selectedCase || !["incidents","evidence"].includes(recordType)) return;
+    try {
+      const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,
+        recordType,recordId:editingRecord?.id || null});
+      if (!staged.length) return;
+      setRecordForm(prev => {
+        const attachments=[...(prev.attachments || []),...staged];
+        return {...prev,attachments,...(recordType === "evidence" ? {
+          files:attachments,evidenceType:prev.evidenceType || "documented",
+          availability:{...(prev.availability || EMPTY_RECORD_FORM.availability),digital:{hasDigital:true,files:attachments}},
+        } : {})};
+      });
+    } catch (error) { showAppNotice("error",error.message || "Could not select test files."); }
+    return;
+  }
   const files = Array.from(event.target.files || []);
   if (!files.length) return;
   showFileSizeWarnings(files);
@@ -3551,7 +3567,7 @@ const handleRecordFiles = async (event) => {
       }
     } catch (error) {
       console.error("Failed to save updated case", error);
-      if (newImageIds.length > 0) {
+      if (!desktopPilot && newImageIds.length > 0) {
         await deleteImages(newImageIds);
       }
       showAppNotice("error", error.message || "Could not save this record.");
@@ -4264,7 +4280,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        <strong>Encrypted desktop integration test — generated data only.</strong> Browse the full case interface. Create or edit incidents and evidence with titles beginning “Generated” or “Test”. File uploads, deletion, new cases, other writes and browser backups are disabled. Navigation and layout preferences are session-only. Close this window to lock or back up using the secure dashboard.
+        <strong>Encrypted desktop integration test — generated data only.</strong> Browse the full case interface. Create or edit incidents and evidence with titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary file uploads, deletion, new cases, other writes and browser backups are disabled. Navigation and layout preferences are session-only. Close this window to lock or back up using the secure dashboard.
       </section>}
       {appNotice ? (
         <div

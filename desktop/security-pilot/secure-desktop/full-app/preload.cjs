@@ -5,5 +5,7 @@ if (process.isMainFrame) {
     snapshot: () => invoke("snapshot"),
     original: id => invoke("original", id),
     record: payload => invoke("record", payload),
+    stage: context => invoke("stage",context),
+    discard: () => invoke("discard"),
   }));
 }

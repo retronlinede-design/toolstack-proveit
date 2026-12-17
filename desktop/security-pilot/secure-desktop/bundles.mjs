@@ -6,6 +6,7 @@ import { join, basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { assert, unlockEnvelope } from "../securityPrimitives.mjs";
 import { createEncryptedWorkspaceAdapter, WORKSPACE_KEY_FORMAT } from "../encryptedWorkspaceProvider.mjs";
+import { collectEmbeddedCaseImageIds } from "../../../src/storage/attachmentInventory.js";
 
 export const DB = "workspace.sqlite";
 export const PASSWORD = "password-key.age";
@@ -40,13 +41,15 @@ export async function describe(vault) {
   const verification = vault.verify();
   const cases = await vault.repository.getAllCases();
   const images = [];
-  for (const item of cases) for (const incident of item.incidents || []) for (const att of incident.attachments || []) {
-    const original = await vault.repository.getImageById(att.storage.imageId);
+  const ids = [...new Set(cases.flatMap(item=>[...collectEmbeddedCaseImageIds(item)]))].sort();
+  for (const id of ids) {
+    const original = await vault.repository.getImageById(id);
     assert(typeof original?.dataUrl === "string", "Missing original.");
-    images.push({ id: att.storage.imageId, sha256: createHash("sha256").update(original.dataUrl).digest("hex") });
+    images.push({ id, sha256: createHash("sha256").update(original.dataUrl).digest("hex") });
   }
   return { verification, cases, workspace: vault.readWorkspace(), images };
 }
+const logicalDigest = ({cases,workspace,images}) => createHash("sha256").update(JSON.stringify({cases,workspace,images})).digest("hex");
 async function verifyBundleContents(path, pending = false) {
   const stat = lstatSync(path);
   const pattern = pending ? /^pending-[0-9a-f-]{36}$/ : /^generation-[0-9a-f-]{36}$/;
@@ -56,6 +59,7 @@ async function verifyBundleContents(path, pending = false) {
   regularFile(join(path, MANIFEST), 32_768);
   const manifest = JSON.parse(readFileSync(join(path, MANIFEST), "utf8"));
   assert(manifest.format === BUNDLE_FORMAT && Object.keys(manifest.files).sort().join(",") === [...FILES].sort().join(","), "Invalid generation manifest.");
+  assert(manifest.logicalSha256 === undefined || /^[a-f0-9]{64}$/.test(manifest.logicalSha256), "Invalid logical backup digest.");
   for (const name of FILES) {
     if (name !== DB) regularFile(join(path, name), 65_536);
     assert(isDeepStrictEqual(await hashFile(join(path, name)), manifest.files[name]), "Generation copy integrity mismatch.");
@@ -83,7 +87,7 @@ export async function createBundle(vault, paths, keyPayload) {
     for (const name of FILES) files[name] = await hashFile(join(staging, name));
     const verify = createEncryptedWorkspaceAdapter(keyPayload).verify(join(staging, DB));
     assert(isDeepStrictEqual(verify, snapshot.verification), "Checkpoint readback differs.");
-    writeExclusive(join(staging, MANIFEST), JSON.stringify({ format: BUNDLE_FORMAT, files }));
+    writeExclusive(join(staging, MANIFEST), JSON.stringify({ format: BUNDLE_FORMAT, files, logicalSha256: logicalDigest(snapshot) }));
     await verifyBundleContents(staging, true);
     assert(!existsSync(target), "Generation already exists.");
     renameSync(staging, target);
@@ -121,8 +125,10 @@ export async function restoreCheck({ path, keyPayload, activeVault, credentials 
     restored = recoveredAdapter.open(target.databasePath);
     const checked = await describe(restored);
     assert(isDeepStrictEqual(checked.verification, expected), "Restored database verification differs.");
+    const logicalMatch = manifest.logicalSha256 !== undefined;
+    if(logicalMatch) assert(logicalDigest(checked) === manifest.logicalSha256, "Restored records or all-original digest differs.");
     assert(isDeepStrictEqual(await describe(activeVault), before), "Active workspace changed.");
-    return { verified: true, revision: checked.cases[0].revision };
+    return { verified: true, revision: checked.cases[0].revision, originalsVerified: checked.images.length, logicalMatch };
   } finally {
     restored?.close();
     rmSync(target.root, { recursive: true, force: true });

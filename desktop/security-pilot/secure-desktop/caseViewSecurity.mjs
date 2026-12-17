@@ -46,14 +46,15 @@ export function installCaseHandlers(ipcMain, contents, controller) {
   }
   return () => actions.forEach(action => ipcMain.removeHandler(CASE_PREFIX + action));
 }
-export function configureCaseSession(session, assets) {
+export function configureCaseSession(session, assets, {generatedImages=false}={}) {
+  const csp=generatedImages ? CSP.replace("img-src 'self'","img-src 'self' data:") : CSP;
   session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_contents,_permission,callback) => callback(false));
   session.setDevicePermissionHandler(() => false);
-  session.webRequest.onBeforeRequest((details,callback) => callback({ cancel: !assets.has(details.url) }));
+  session.webRequest.onBeforeRequest((details,callback) => callback({ cancel: !assets.has(details.url) && !(generatedImages && details.resourceType==="image" && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(details.url) && details.url.length<=65536) }));
   session.on("will-download",event => event.preventDefault());
   session.protocol.handle("proveit-case", request => {
     const asset = request.method === "GET" && assets.get(request.url);
-    return asset ? new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" } }) : new Response("Not found",{status:404});
+    return asset ? new Response(asset.bytes, { headers: { "Content-Type": asset.type, "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" } }) : new Response("Not found",{status:404});
   });
 }

@@ -66,3 +66,34 @@ bytes are verified. No browser storage fallback, no plaintext rescue snapshot.
 Folders and current navigation are seeded from the vault; navigation/layout
 changes are in memory for now. Production directory, full data migration,
 durable workspace metadata, broader writes and full security review remain gated.
+
+## STORAGE-07B — Generated attachment transaction
+In the full ProveIt test application, create an incident or evidence entry with a
+title starting Test or Generated. Use **Select generated test files**. The native
+picker opens its own temporary directory populated with four disposable sample
+originals (PNG, PDF, TXT and DOCX). Select only those files. Canceling the picker,
+changing a sample or selecting any other path cannot import arbitrary bytes.
+The sample folder is removed after selection.
+
+The renderer receives metadata only; a native memory-only draft binds each
+original to the exact case, record and revision. Save commits the record and all
+selected originals together in one encrypted transaction and verifies exact
+readback. Canceling the editor or closing/locking the workspace discards staged
+files. Previously committed originals cannot be removed or replaced; append
+samples by editing a record. Maximum eight attachments per record and 100 stored
+original IDs in this generated workspace. No arbitrary file import, raw generic
+image write, renderer backup, or download enabled.
+
+Preview a committed PNG or TXT in the existing case card. For PDF and DOCX the
+preview shows the verified original's identity and checksum; no embedded document
+viewer or external opening is enabled. No HTML, iframe, SVG or document scripts.
+The full renderer allows data raster images without allowing network requests.
+The previous case-view renderer retains its stricter CSP.
+
+Create and verify a new encrypted backup, then Test restore using the disposable
+test password or recovery key. New checkpoint manifests include an all-record,
+all-referenced-original logical digest; restore checks that exact logical digest
+and ciphertext copy integrity while preserving the active workspace. Old
+generations remain readable (without a prior logical digest). Copy test result
+includes generated counts by file type and independent restore verification.
+Never enter real data in these test workspaces.

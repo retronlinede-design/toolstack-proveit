@@ -31,7 +31,7 @@ async function openCaseView(event, full, ...args) {
     if (!viewSession) {
       const assets = caseAssets(fileURLToPath(new URL(folder + "/dist/", import.meta.url)));
       viewSession = session.fromPartition("proveit-generated-" + folder, { cache: false });
-      configureCaseSession(viewSession, assets);
+      configureCaseSession(viewSession, assets, {generatedImages:full});
       viewSessions.set(folder,viewSession);
     }
     if (full) await controller.fullView("prepare");
@@ -54,6 +54,7 @@ async function openCaseView(event, full, ...args) {
     await closed;
     await controller.waitForIdle();
     if (stopping) return { error: "Workspace closing." };
+    if (full) await controller.fullView("discard");
     return await controller.execute("status");
   } catch (error) { return caseError(error); }
   finally {
@@ -74,6 +75,13 @@ async function start() {
   });
   controller = createSecureDesktopController({
     copyToClipboard: text => clipboard.writeText(text),
+    chooseTestFiles: async ({directory}) => {
+      if (!viewer || viewer.isDestroyed() || stopping) return [];
+      const result = await dialog.showOpenDialog(viewer, { title: "Select generated test files only",
+        defaultPath: directory, properties: ["openFile","multiSelections"],
+        filters: [{name:"Generated test files",extensions:["png","pdf","txt","docx"]}] });
+      return result.canceled ? [] : result.filePaths;
+    },
     chooseDirectory: async () => {
       const result = await dialog.showOpenDialog(window, { title: "Open generated 06A test workspace",
         defaultPath: realpathSync(tmpdir()), properties: ["openDirectory"], buttonLabel: "Select test workspace" });

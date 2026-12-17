@@ -18,6 +18,8 @@ export function seedWorkspace(state) {
   }
 }
 export async function readDiagnosticImages() { return (await invoke("snapshot")).images; }
+export async function stagePilotAttachments(context) { return (await invoke("stage",context)).attachments; }
+export async function discardPilotAttachments() { await invoke("discard"); }
 export async function savePilotRecord(request) { return (await invoke("record", request)).case; }
 
 export async function readBrowserDatabaseDiagnostics() { throw new Error("Browser diagnostics are unavailable in the encrypted desktop."); }

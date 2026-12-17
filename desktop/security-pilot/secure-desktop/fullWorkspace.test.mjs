@@ -82,10 +82,12 @@ test("full view IPC denies generic writes, untrusted frame and malformed intent"
   const frame={url:CASE_URL,parent:null}, contents={mainFrame:frame,isDestroyed:()=>false}, sender={sender:contents,senderFrame:frame};
   const calls=[],handlers=new Map();
   const remove=installFullHandlers({handle:(k,v)=>handlers.set(k,v),removeHandler:k=>handlers.delete(k)},contents,{fullView:async(...a)=>{calls.push(a);return{ok:true};}});
-  assert.equal(handlers.size,3);assert(!handlers.has(FULL_PREFIX+"saveCase"));
+  assert.equal(handlers.size,5);assert(!handlers.has(FULL_PREFIX+"saveCase"));
   assert.equal((await handlers.get(FULL_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
   assert.equal((await handlers.get(FULL_PREFIX+"record")(sender,{caseId:CASE_ID})).code,"INVALID_REQUEST");
   assert.equal((await handlers.get(FULL_PREFIX+"snapshot")(sender,"extra")).code,"INVALID_REQUEST");
+  assert.equal((await handlers.get(FULL_PREFIX+"stage")(sender,{caseId:CASE_ID,path:"C:/private.txt"})).code,"INVALID_REQUEST");
+  assert.equal((await handlers.get(FULL_PREFIX+"discard")(sender,"extra")).code,"INVALID_REQUEST");
   assert.equal(calls.length,0);
   assert.equal((await handlers.get(FULL_PREFIX+"snapshot")(sender)).ok,true);
   assert.throws(()=>validateFullArgs("prepare",[1]),code("INVALID_REQUEST"));
@@ -99,6 +101,14 @@ test("local app protocol supports exact bundled PNG asset and rejects external r
     configureCaseSession({setPermissionCheckHandler(){},setPermissionRequestHandler(){},setDevicePermissionHandler(){},webRequest:{onBeforeRequest(fn){filter=fn;}},on(){},protocol:{handle(_,fn){respond=fn;}}},caseAssets(root));
     assert.equal((await respond({url:"proveit-case://workspace/assets/logo-a.png",method:"GET"})).headers.get("Content-Type"),"image/png");
     filter({url:"https://example.com/logo.png"},r=>assert.equal(r.cancel,true));
+    configureCaseSession({setPermissionCheckHandler(){},setPermissionRequestHandler(){},setDevicePermissionHandler(){},webRequest:{onBeforeRequest(fn){filter=fn;}},on(){},protocol:{handle(_,fn){respond=fn;}}},caseAssets(root),{generatedImages:true});
+    const response=await respond({url:CASE_URL,method:"GET"});
+    const csp=response.headers.get("Content-Security-Policy");
+    assert(csp.includes("img-src 'self' data:"));assert(csp.includes("frame-src 'none'"));assert(csp.includes("connect-src 'none'"));
+    filter({url:"data:image/png;base64,AA==",resourceType:"image"},r=>assert.equal(r.cancel,false));
+    filter({url:"data:image/png;base64,AA==",resourceType:"mainFrame"},r=>assert.equal(r.cancel,true));
+    filter({url:"data:text/html;base64,AA==",resourceType:"image"},r=>assert.equal(r.cancel,true));
+    filter({url:"file:///C:/Users/private.jpg",resourceType:"image"},r=>assert.equal(r.cancel,true));
   }finally{rmSync(root,{recursive:true,force:true});}
 });
 test("desktop renderer platform uses only bridge, memory preferences, and fails closed on generic writes",async()=>{
@@ -121,4 +131,115 @@ test("desktop renderer platform uses only bridge, memory preferences, and fails 
     delete globalThis.proveitFullApp;
     await assert.rejects(repo.getAllCases(),/unavailable/);
   }finally{delete globalThis.proveitFullApp;}
+});
+
+test("generated file picker and encrypted form attachment transaction: cancel, tamper, save, append, reopen and restore", {skip:!api}, async()=>{
+  const {createHash}=await import("node:crypto");
+  const {readdirSync}=await import("node:fs");
+  let root, selected, mode="all", pickerDir, chosenHashes={};
+  let c=api.createSecureDesktopController({chooseDirectory:async()=>selected,chooseTestFiles:async({directory})=>{
+    pickerDir=directory;
+    const files=readdirSync(directory).sort();
+    assert.deepEqual(files,["generated-test-document.docx","generated-test-image.png","generated-test-note.txt","generated-test-report.pdf"]);
+    if(mode==="cancel")return [];
+    if(mode==="outside")return [join(directory,"private.txt")];
+    if(mode==="tamper"){const file=join(directory,files[0]);writeFileSync(file,Buffer.from("not generated"));return[file];}
+    const selectedFiles=mode==="png"?files.filter(f=>f.endsWith(".png")):files;
+    for(const name of selectedFiles) chosenHashes[name]=createHash("sha256").update(readFileSync(join(directory,name))).digest("hex");
+    return selectedFiles.map(name=>join(directory,name));
+  }});
+  const run=(action,...args)=>c.fullView(action,...args);
+  const context=(item,type,recordId=null)=>({caseId:item.id,baseRevision:item.revision,recordType:type,recordId});
+  function form(item,attachments,old=null) {
+    return intent(item,"evidence",{...structuredClone(defaults),...old,title:"Test selected file originals",description:"Generated attachment transaction",linkedIncidentIds:[RECORD_ID],
+      evidenceType:"documented",attachments,files:attachments,availability:{physical:{hasOriginal:false,location:"",notes:""},digital:{hasDigital:!!attachments.length,files:attachments}}},old?.id||null);
+  }
+  try {
+    const created=await c.execute("create",password);root=join(realpathSync(tmpdir()),created.workspace);selected=root;
+    await c.execute("acknowledge");
+    let start=await run("prepare"), item=start.cases[0], ctx=context(item,"evidence");
+    const count=start.images.length;
+    mode="outside";await assert.rejects(run("stage",ctx),code("TEST_FILE_ONLY"));
+    mode="tamper";await assert.rejects(run("stage",ctx),code("TEST_FILE_ONLY"));
+    mode="cancel";assert.deepEqual((await run("stage",ctx)).attachments,[]);
+    assert.throws(()=>readFileSync(join(pickerDir,"generated-test-image.png")),/ENOENT/);
+    mode="all";let staged=(await run("stage",ctx)).attachments;
+    assert.equal(staged.length,4);assert(staged.every(a=>a.size>0&&!Object.hasOwn(a,"dataUrl")));
+    assert.equal((await c.execute("status")).originalCount,count);
+    assert.deepEqual((await run("snapshot")).cases,start.cases);
+    for(const a of staged)await assert.rejects(run("original",a.storage.imageId),code("INVALID_REQUEST"));
+    await run("discard");
+    await assert.rejects(run("record",form(item,staged)),code("INVALID_ATTACHMENT"));
+    staged=(await run("stage",ctx)).attachments;
+    const malformed=structuredClone(staged);malformed[0].name="different.docx";
+    await assert.rejects(run("record",form(item,malformed)),code("INVALID_ATTACHMENT"));
+    await assert.rejects(run("record",form(item,[staged[0],staged[0]])),code("INVALID_ATTACHMENT"));
+    await assert.rejects(run("record",{...form(item,staged),baseRevision:item.revision+1}),code("STALE_REVISION"));
+    await assert.rejects(run("record",{...form(item,staged),input:{...form(item,staged).input,linkedIncidentIds:["unknown"]}}),code("INVALID_LINK"));
+    assert.deepEqual((await run("snapshot")).cases,start.cases);
+    assert.equal((await c.execute("status")).originalCount,count);
+    const saved=await run("record",form(item,staged));item=saved.case;
+    const id=saved.recordId;let evidence=item.evidence.find(x=>x.id===id);
+    assert.equal(item.revision,start.cases[0].revision+1);
+    assert.equal(evidence.attachments.length,4);
+    assert(item.incidents.find(x=>x.id===RECORD_ID).linkedEvidenceIds.includes(id));
+    const after=await run("snapshot");
+    assert.equal(after.images.length,count+4);
+    assert.equal(after.inventory.summary.missingReferences,0);
+    assert.deepEqual((await c.execute("status")).sampleAttachments,{image:1,pdf:1,text:1,word:1});
+    for(const a of evidence.attachments){
+      const o=(await run("original",a.storage.imageId)).image;
+      assert.equal(o.sha256,chosenHashes[a.name]);assert(o.dataUrl.startsWith("data:"+a.mimeType+";base64,"));
+      assert.equal(Buffer.from(o.dataUrl.split(",")[1],"base64").length,a.size);
+    }
+    await assert.rejects(run("record",form(item,evidence.attachments.slice(1),evidence)),code("ATTACHMENTS_DISABLED"));
+    mode="png";
+    const more=(await run("stage",context(item,"evidence",id))).attachments;
+    const edited=await run("record",form(item,[...evidence.attachments,...more],evidence));item=edited.case;
+    evidence=item.evidence.find(x=>x.id===id);
+    assert.equal(evidence.attachments.length,5);
+    assert.deepEqual(evidence.attachments.slice(0,4),staged);
+    const stable=await run("snapshot");
+    assert.equal(stable.images.length,count+5);
+    const backup=await c.execute("checkpoint");assert.equal(backup.backup.revision,item.revision);
+    // Newer active data must survive an older independent recovered generation.
+    const extra=await run("record",intent(item,"incidents",{...structuredClone(defaults),title:"Test after checkpoint"}));
+    const recovery=await c.execute("restoreRecovery",created.recoveryKey);
+    assert.equal(recovery.restored.revision,item.revision);
+    assert.equal(recovery.restored.originalsVerified,count+5);
+    assert.equal(recovery.restored.logicalMatch,true);
+    assert.equal(recovery.revision,extra.case.revision);
+    await c.execute("lock");await c.close();c=api.createSecureDesktopController({chooseDirectory:async()=>selected});
+    await c.execute("choose");await c.execute("unlockPassword",password);
+    const reopened=await run("prepare");
+    assert.deepEqual(reopened.cases,[extra.case]);assert.deepEqual(reopened.images,stable.images);
+    // No synthetic original marker in the actual encrypted DB.
+    await c.execute("lock");
+    assert(!readFileSync(join(root,"workspace.sqlite")).includes(Buffer.from("PROVEIT-07B-SYNTHETIC")));
+  }finally{await c.close();if(root)rmSync(root,{recursive:true,force:true});}
+});
+
+test("attachment record transaction rolls back when the encrypted original insert fails after staging", {skip:!api}, async()=>{
+  const {randomBytes,randomUUID}=await import("node:crypto");
+  const {createEncryptedWorkspaceAdapter,WORKSPACE_KEY_FORMAT}=await import("../encryptedWorkspaceProvider.mjs");
+  const {createAttachmentDraft}=await import("./generatedAttachments.mjs");
+  const {executeFullAction}=await import("./fullWorkspace.mjs");
+  const adapter=createEncryptedWorkspaceAdapter({format:WORKSPACE_KEY_FORMAT,vaultId:randomUUID(),databaseKey:randomBytes(32).toString("hex")});
+  const paths=adapter.createDirectory(), vault=adapter.create(paths.databasePath);
+  const draft=createAttachmentDraft(async({directory})=>[join(directory,"generated-test-note.txt")]);
+  try {
+    const initial=await executeFullAction(vault,draft,"prepare"), item=initial.cases[0];
+    const ctx={caseId:CASE_ID,baseRevision:item.revision,recordType:"incidents",recordId:null};
+    const staged=(await executeFullAction(vault,draft,"stage",ctx)).attachments;
+    const conflicting=await vault.repository.getImageById(IMAGE_ID);
+    const fault={...vault,repository:{...vault.repository,saveCasesAndImages:(cases,images,options)=>vault.repository.saveCasesAndImages(cases,[...images,conflicting],options)}};
+    const request=intent(item,"incidents",{...structuredClone(defaults),title:"Test rollback",attachments:staged});
+    await assert.rejects(executeFullAction(fault,draft,"record",request),/Attachment ID already exists/);
+    assert.deepEqual(await vault.repository.getAllCases(),[item]);
+    assert.equal(await vault.repository.getImageById(staged[0].storage.imageId),undefined);
+    assert.equal(vault.verify().imageCount,initial.images.length);
+    const saved=await executeFullAction(vault,draft,"record",request);
+    assert.equal(saved.case.revision,item.revision+1);
+    assert.equal(vault.verify().imageCount,initial.images.length+1);
+  }finally{vault.close();rmSync(paths.root,{recursive:true,force:true});}
 });

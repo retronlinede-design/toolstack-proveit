@@ -5,8 +5,8 @@ export const workspaceRepository = createWorkspaceRepository({
   getImageById: async id => (await invoke("original", id)).image,
   getStorageDiagnostics: async () => (await invoke("snapshot")).diagnostics,
   readAttachmentInventory: async () => (await invoke("snapshot")).inventory,
-  // This increment only enables the separately validated record intent. All
-  // general case writes, import/deletion, attachment upload and backups fail closed.
+  // Only native record + generated selection intents can write. Generic
+  // case/image writes, arbitrary imports, deletion and renderer backups fail closed.
   saveCase: unavailable, saveCasesAndImages: unavailable, deleteCase: unavailable,
   saveImage: unavailable, addImage: unavailable, deleteImages: unavailable,
   readBackupSnapshot: unavailable, createEmergencyBackupFromDb: unavailable,

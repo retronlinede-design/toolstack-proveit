@@ -13,6 +13,8 @@ export async function readDiagnosticImages() {
   const db = await dbPromise;
   return db.getAll("images");
 }
+export async function stagePilotAttachments() { throw new Error("Desktop operation unavailable."); }
+export async function discardPilotAttachments() { throw new Error("Desktop operation unavailable."); }
 export async function savePilotRecord() { throw new Error("Desktop operation unavailable."); }
 
 export async function readBrowserDatabaseDiagnostics() {

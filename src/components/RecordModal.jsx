@@ -899,7 +899,10 @@ export default function RecordModal({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-600">Attachment / Upload</label>
-              <label className="block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
+              {desktopPilot ? <div className="rounded-2xl border border-dashed border-neutral-300 p-4 text-sm">
+                <button type="button" onClick={handleRecordFiles} className="proveit-record-secondary-action">Select generated test files</button>
+                <p className="mt-2 text-xs text-neutral-500">Choose only the supplied samples. Files are committed together with this record when you save; cancel to discard unsaved files.</p>
+              </div> : <label className="block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                 Upload files that support this evidence item: images, PDFs, emails, or documents.
                 <input
                   type="file"
@@ -909,14 +912,14 @@ export default function RecordModal({
                   onChange={handleRecordFiles}
                   accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.eml,message/rfc822"
                 />
-              </label>
+              </label>}
               {recordForm.attachments?.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {recordForm.attachments.map((file) => (
                     <div key={file.id} className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm">
                       <span className="min-w-0 flex-1 truncate text-neutral-800">{file.name || file.fileName || "Untitled file"}</span>
                       <div className="flex shrink-0 gap-2">
-                        {onPreviewFile && (
+                        {!desktopPilot && onPreviewFile && (
                           <button
                             type="button"
                             onClick={() => onPreviewFile(file)}
@@ -927,6 +930,7 @@ export default function RecordModal({
                         )}
                         <button
                           type="button"
+                          disabled={desktopPilot}
                           onClick={() => removeRecordAttachment(file.id)}
                           className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-bold text-red-700 shadow-sm hover:bg-red-50 transition-colors"
                         >
@@ -1757,7 +1761,10 @@ export default function RecordModal({
 
             {recordType !== "evidence" && (
               <>
-                <label className="mb-3 block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
+                {desktopPilot ? <div className="mb-3 rounded-2xl border border-dashed border-neutral-300 p-4 text-sm">
+                  <button type="button" onClick={handleRecordFiles} className="proveit-record-secondary-action">Select generated test files</button>
+                  <p className="mt-2 text-xs text-neutral-500">Choose supplied samples. Save commits files and the record together; cancel to discard unsaved files.</p>
+                </div> : <label className="mb-3 block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                   Upload attachments (images, PDFs, documents)
                   <input
                     type="file"
@@ -1767,7 +1774,7 @@ export default function RecordModal({
                     onChange={handleRecordFiles}
                     accept="image/*,application/pdf,.pdf,.doc,.docx,.txt,.eml,message/rfc822"
                   />
-                </label>
+                </label>}
 
                 {recordForm.attachments.length > 0 && (
                   <div className="mb-4 space-y-2">
@@ -1775,6 +1782,8 @@ export default function RecordModal({
                       <div key={file.id} className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm">
                         <span className="truncate pr-3">{file.name}</span>
                         <button
+                          type="button"
+                          disabled={desktopPilot}
                           onClick={() => removeRecordAttachment(file.id)}
                           className="rounded-lg border border-lime-500 bg-white px-2 py-1 text-xs text-neutral-700 shadow-[0_2px_4px_rgba(60,60,60,0.2)] hover:bg-lime-400/30 transition-colors"
                         >

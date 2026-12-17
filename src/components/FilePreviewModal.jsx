@@ -24,7 +24,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
   const name = file?.name || file?.fileName || "file";
   const previewType = getPreviewMimeType(url, type);
   const isImage = isAllowedPreviewImageMimeType(previewType);
-  const isPDF = previewType === "application/pdf";
+  const isPDF = !desktopPilot && previewType === "application/pdf";
   const original = file?.storage?.imageId ? imageCache[file.storage.imageId] : null;
   const textOriginal = desktopPilot && original?.verified === true && /^data:(text\/plain|application\/octet-stream);base64,/.test(url || "")
     ? new TextDecoder().decode(Uint8Array.from(atob(url.split(",")[1]), c => c.charCodeAt(0))) : null;
@@ -58,7 +58,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
 
       <div className="flex h-full w-full max-w-5xl flex-col items-center justify-center gap-4" onClick={(e) => e.stopPropagation()}>
         <div className="flex-1 w-full flex items-center justify-center overflow-hidden">
-          {isImage && url && (
+          {isImage && url && (!desktopPilot || original?.verified === true) && (
             <img src={url} alt={name} className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" />
           )}
           {isPDF && url && (
@@ -72,7 +72,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
               </div>
               <div>
                 <h3 className="text-xl font-bold text-neutral-800">{name}</h3>
-                <p className="text-sm text-neutral-500">Preview not available for this file type</p>
+                <p className="text-sm text-neutral-500">{desktopPilot && original?.verified ? "Original stored intact. Full document preview is not enabled in this test." : "Preview not available for this file type"}</p>
               </div>
             </div>
           ) : null}
@@ -82,6 +82,7 @@ export default function FilePreviewModal({ file, onClose, imageCache = {} }) {
           <div className="truncate pr-4">
             <div className="text-sm font-semibold">{name}</div>
             <div className="text-xs opacity-70">{previewType || type}</div>
+            {desktopPilot && original?.verified === true && <div className="mt-1 whitespace-normal break-all text-xs text-teal-300">Original checksum verified · SHA-256: {original.sha256}</div>}
           </div>
           <button
             onClick={handleDownload}
