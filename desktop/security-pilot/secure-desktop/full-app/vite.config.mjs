@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
+import { requireSharedUtilities } from "../requireSharedUtilities.mjs";
 const local = name => fileURLToPath(new URL(name, import.meta.url));
 export default defineConfig({
   root: local("."), base: "./", publicDir: false,
@@ -22,6 +23,6 @@ export default defineConfig({
         if (/\/src\/(db\.js|storage\.js|workspaceRepository\.js|platform\/runtime\.js)$/.test(path) || path.includes("/node_modules/idb/")) this.error("Browser persistence entered desktop bundle: " + id);
       }
     },
-  }],
+  }, requireSharedUtilities()],
   build: { outDir: "dist", emptyOutDir: true, modulePreload: { polyfill: false }, assetsInlineLimit: 0 },
 });

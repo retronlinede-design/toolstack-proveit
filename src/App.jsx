@@ -4243,6 +4243,7 @@ const handleRecordFiles = async (event) => {
             type="button"
             title={sidebarCollapsed ? "New Case" : undefined}
             aria-label="New Case"
+            disabled={desktopPilot}
             onClick={() => { openCreateCaseModal(); setMobileSidebarOpen(false); }}
             className="proveit-sidebar-new-case"
           >
@@ -4911,7 +4912,7 @@ const handleRecordFiles = async (event) => {
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[10px] text-neutral-400">Secure • Browser Only • Offline First</p>
+              <p className="mt-1 text-[10px] text-neutral-400">{desktopPilot ? "Encrypted desktop • Synthetic test • Offline" : "Secure • Browser Only • Offline First"}</p>
 
             </div>
           </div>

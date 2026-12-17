@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Include shared application components when Vite runs from a nested desktop root. */
+@source "./";
 
 /* Theme tokens live on the shell so a later light-theme toggle only needs to swap these values. */
 .proveit-dark-shell {
