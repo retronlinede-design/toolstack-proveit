@@ -73,7 +73,8 @@ test("candidate closes and reopens read-only; separate generation recovers after
     assert.equal(readOnly.commitWorkspace,undefined);assert.equal(readOnly.repository.saveCase,undefined);readOnly.close();readOnly=undefined;
     renameSync(original,original+"-temporarily-unavailable"); // no active source
     reader=api.createCandidateReader({chooseCandidateBackup:async()=>backup,chooseDestination:async()=>r});
-    await assert.rejects(reader.recover({password:"wrong-generated-passphrase"}),/CANDIDATE_RECOVERY_FAILED/);
+    await assert.rejects(reader.recover({password:"wrong-generated-passphrase"}),error=>error.code==="CANDIDATE_RECOVERY_FAILED_CREDENTIAL");
+    await assert.rejects(api.recoverCandidateBackup({selected:backup,destination:backup,credentials:{password}}),error=>error.code==="CANDIDATE_RECOVERY_FAILED_DESTINATION");
     assert.deepEqual(readdirSync(r),[]);
     const locked=await reader.recover({recoveryIdentity:identity});assert.equal(locked.state,"locked");assert.equal(locked.summary,undefined);
     const recovered=await reader.unlock({password});
@@ -86,7 +87,7 @@ test("candidate closes and reopens read-only; separate generation recovers after
     const manifest=join(backup,migration.BACKUP_READY),originalManifest=readFileSync(manifest);
     const tampered=JSON.parse(originalManifest);tampered.files["workspace.sqlite"].sha256="0".repeat(64);writeFileSync(manifest,JSON.stringify(tampered));
     reader=api.createCandidateReader({chooseCandidateBackup:async()=>backup,chooseDestination:async()=>r});
-    await assert.rejects(reader.recover({password}),/CANDIDATE_RECOVERY_FAILED/);
+    await assert.rejects(reader.recover({password}),error=>error.code==="CANDIDATE_RECOVERY_FAILED_SOURCE");
     assert.deepEqual(readdirSync(r),completed);
     writeFileSync(manifest,originalManifest);
   }finally{await controller?.close();readOnly?.close();reader?.close();rmSync(root,{recursive:true,force:true});}
@@ -111,4 +112,18 @@ test("candidate asset gate only allows exact local assets and bounded raster dat
   assert.equal(cancel("data:image/svg+xml;base64,YQ=="),true);
   assert.equal(cancel(pdf),true);assert.equal(cancel("https://example.test/x.jpg"),true);
   assert.equal(cancel(png,"script"),true);
+});
+
+
+test("recovery stages surface safe fixed diagnostics and cannot leak native errors",{skip:!api},async()=>{
+  const {safeError}=await import("./security.mjs");
+  const {PilotError}=controllerModule;
+  for(const [code,message] of Object.entries(api.recoveryFailureMessages)){
+    const error=new PilotError(code);
+    error.message="GENERATED PRIVATE PATH OR KEY";
+    const result=safeError(error);
+    assert.equal(result.code,code);
+    assert.equal(result.error,message+" Existing workspace and backup were not replaced.");
+    assert.doesNotMatch(JSON.stringify(result),/GENERATED PRIVATE/);
+  }
 });

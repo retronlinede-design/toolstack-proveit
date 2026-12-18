@@ -3,6 +3,7 @@
 import { trustedPilotSender, PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset,
   restrictPilotContents, restrictPilotSession } from "../../pilot/security.mjs";
 import { ACTIONS, validateArgs, PilotError } from "./controller.mjs";
+import { recoveryFailureMessages } from "./candidateReader.mjs";
 export { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, restrictPilotContents, restrictPilotSession };
 export const CHANNEL_PREFIX = "proveit-secure-pilot:";
 const ERRORS = Object.freeze({
@@ -12,6 +13,7 @@ const ERRORS = Object.freeze({
   CANDIDATE_FOLDER_FAILED: "Select the exact verified encrypted candidate folder, not its parent, backup or generated workspace.",
   CANDIDATE_UNLOCK_FAILED: "Candidate unlock or integrity verification failed. Check the credential and completed workspace folder.",
   CANDIDATE_RECOVERY_FAILED: "Independent recovery failed. Check the encrypted backup folder, credential and new recovery destination. The source was not replaced.",
+  ...Object.fromEntries(Object.entries(recoveryFailureMessages).map(([code,text])=>[code,text+" Existing workspace and backup were not replaced."])),
   MIGRATION_WELCOME_ONLY: "Close and reopen the pilot before inspecting a browser backup.",
   NO_MIGRATION_CHECK: "Check a saved backup first.",
   MIGRATION_PENDING: "Complete or cancel the pending migration first.",

@@ -66,33 +66,61 @@ async function openVerified(paths,credentials) {
   }catch(error){vault.close();throw error;}
 }
 
+// Fixed recovery stages are safe to display. No native message, path,
+// database contents, key material or stack trace crosses the main boundary.
+export const recoveryFailureMessages=Object.freeze({
+  CANDIDATE_RECOVERY_FAILED_SOURCE:"R01 · Backup folder or manifest verification failed.",
+  CANDIDATE_RECOVERY_FAILED_CREDENTIAL:"R02 · Backup key envelope could not be unlocked.",
+  CANDIDATE_RECOVERY_FAILED_DESTINATION:"R03 · New destination could not be created.",
+  CANDIDATE_RECOVERY_FAILED_COPY:"R04 · Encrypted file copy, flush or checksum failed.",
+  CANDIDATE_RECOVERY_FAILED_COPIED_KEY:"R05 · Copied key envelope verification failed.",
+  CANDIDATE_RECOVERY_FAILED_OPEN:"R06 · Copied database could not be opened read-only.",
+  CANDIDATE_RECOVERY_FAILED_VERIFY:"R07 · Copied database logical verification failed.",
+  CANDIDATE_RECOVERY_FAILED_RECHECK:"R08 · Source backup recheck failed.",
+  CANDIDATE_RECOVERY_FAILED_PUBLISH:"R09 · Recovered candidate could not be published.",
+  CANDIDATE_RECOVERY_FAILED_READY:"R10 · Recovered candidate readiness check failed.",
+  CANDIDATE_RECOVERY_FAILED_CLEANUP:"R11 · Incomplete new recovery directory could not be fully cleaned up. Do not use it.",
+});
 export async function recoverCandidateBackup({selected,destination,credentials}){
-  // Validate source and credentials before allocating a directory, copy only
-  // encrypted bytes, and never rely on the original candidate being present.
-  const source=await verifyCandidateBackup(selected);
-  const key=await unlockEnvelope(join(source.root,credentialFile(credentials)),credentials,CANDIDATE_KEY_FORMAT);
-  const parent=selectedParent(destination),root=join(parent,CANDIDATE_PREFIX+randomUUID());
-  mkdirSync(root,{mode:0o700});
-  let vault;
-  try{
+  let phase="SOURCE",root,allocated=false,vault;
+  try {
+    // Validate source and credentials before allocating a directory. Copy
+    // encrypted bytes only; the verified source is never altered.
+    const source=await verifyCandidateBackup(selected);
+    phase="CREDENTIAL";
+    const key=await unlockEnvelope(join(source.root,credentialFile(credentials)),credentials,CANDIDATE_KEY_FORMAT);
+    phase="DESTINATION";
+    const parent=selectedParent(destination);
+    root=join(parent,CANDIDATE_PREFIX+randomUUID());
+    mkdirSync(root,{mode:0o700});allocated=true;
     writeExclusive(join(root,CANDIDATE_MARKER),CANDIDATE_MARKER_TEXT);
     mkdirSync(join(root,"checkpoints"),{mode:0o700});
+    phase="COPY";
     for(const name of FILES){
       const target=join(root,name);
       copyFileSync(join(source.root,name),target,constants.COPYFILE_EXCL);flush(target);
       assert(equal(await hashFile(target),source.manifest.files[name]),"Recovered encrypted bytes differ.");
     }
+    phase="COPIED_KEY";
     const copiedKey=await unlockEnvelope(join(root,credentialFile(credentials)),credentials,CANDIDATE_KEY_FORMAT);
     assert(equal(copiedKey,key),"Recovered key differs.");
+    phase="OPEN";
     vault=createCandidateAdapter(copiedKey,root).openReadOnly(join(root,DB));
+    phase="VERIFY";
     const snapshot=await describe(vault);
     assert(logicalDigest(snapshot)===source.manifest.logicalSha256,"Independent recovered candidate differs.");
     vault.close();vault=undefined;
-    // Confirm the source generation still verifies before publishing readiness.
+    phase="RECHECK";
     assert(equal((await verifyCandidateBackup(source.root)).manifest,source.manifest),"Backup changed during recovery.");
+    phase="PUBLISH";
     writeExclusive(join(root,CANDIDATE_READY),JSON.stringify({format:"PROVEIT-MIGRATION-CANDIDATE-v1",sourceSha256:source.manifest.sourceSha256,logicalSha256:source.manifest.logicalSha256}));
+    phase="READY";
     return {paths:candidatePaths(root),recovered:{verified:true,logicalMatch:true,method:typeof credentials.password==="string"?"password":"recovery"}};
-  }catch(error){vault?.close();rmSync(root,{recursive:true,force:true});throw error;}
+  }catch{
+    try{vault?.close();if(allocated)rmSync(root,{recursive:true,force:true});}
+    catch{fail("CANDIDATE_RECOVERY_FAILED_CLEANUP");}
+    fail("CANDIDATE_RECOVERY_FAILED_"+phase);
+  }
 }
 
 // Limit renderer delivery to vetted nonactive raster data and small plain text;
@@ -148,7 +176,7 @@ export function createCandidateReader({chooseCandidate=async()=>null,chooseCandi
       const selected=await chooseCandidateBackup();if(!selected)return status();
       const destination=await chooseDestination("migration-recovery");if(!destination)return status();
       try{const result=await recoverCandidateBackup({selected,destination,credentials});paths=result.paths;recovered=result.recovered;failed=0;blockedUntil=0;return status();}
-      catch{failed++;if(failed>=3){blockedUntil=Date.now()+15000;failed=0;}fail("CANDIDATE_RECOVERY_FAILED");}
+      catch(error){failed++;if(failed>=3){blockedUntil=Date.now()+15000;failed=0;}fail(Object.hasOwn(recoveryFailureMessages,error?.code)?error.code:"CANDIDATE_RECOVERY_FAILED");}
     },
     lock(){lock();return status();},
     close(){lock();paths=undefined;recovered=undefined;},

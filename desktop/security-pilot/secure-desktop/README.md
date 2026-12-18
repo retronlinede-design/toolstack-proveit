@@ -303,3 +303,15 @@ The candidate preload still exposes only snapshot and original retrieval,
 plus an immutable read-only flag. No data or write methods change. Tests
 exercise a Windows-style resolver and independently imported runtime state;
 actual Windows acceptance remains required.
+
+### 09B-R1: independent recovery diagnostics
+
+The Windows candidate reader passed reopen, but both real recovery attempts
+failed. The saved backup folder's three file SHA-256 checksums match the
+manifest. Fixed native recovery failure stages R01–R11 now identify source,
+credential, destination, copy, copied key, database open, logical verification,
+source recheck, publication, readiness or cleanup failure. No private error
+text crosses IPC. Existing source and active workspace are never replaced;
+only an exclusively allocated incomplete copy may be cleaned up. No changes
+to recovery verification requirements. Windows retry and independent recovery
+remain required.
