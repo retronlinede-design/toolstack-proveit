@@ -371,3 +371,46 @@ Focused test:
 
 Optional generated actual-scale test:
 `PROVEIT_REPLACEMENT_SCALE=1 node --test --test-name-pattern=actual-scale desktop/security-pilot/secure-desktop/recoveryKeyReplacement.test.mjs`
+
+## STORAGE-10A — Isolated encrypted writable-copy validation
+
+Choose **Encrypted working copy — storage validation** on the welcome screen.
+Use the verified encrypted migration backup (not an existing live candidate)
+and its matching passphrase or recovery key. Choose a permanent local parent
+outside any existing vault/backup. A fresh UUID directory is allocated and
+verified, with no overwrite of the source. Unlock the new working copy.
+The same key envelopes are copied; this is not database-key rotation.
+
+The copy has a distinct readiness marker and encrypted SQLite writer guard.
+Only one supported writer session may open that directory at a time; the
+guard holds an OS file lock until the data connection closes, including after
+process failure. Use a normal local filesystem, not a network/shared/synced
+directory. The guard is not a distributed lock across distinct copies.
+The data DB retains committed WAL pages after process failure. Never delete
+the guard or SQLite sidecar files.
+
+Save the generated validation case and then edit its generated incident.
+Only the dedicated validation case and original may change; all migrated
+cases, original hashes, folders, and existing missing-reference inventory
+are checked. These operations are revision-guarded atomic commits; a
+readback failure locks the copy for reconciliation. Real cases are viewable
+through the existing read-only ProveIt interface, not editable in this stage.
+This validation copy is disposable and must not become the primary live vault.
+
+Create a separate verified working-copy backup using the same actual credential.
+The native encrypted snapshot is checked against the current logical digest
+and independently reopened using the backup's own envelope. Close and reopen
+the original working copy to check the saved revision. Then return to welcome
+and recover the new *working-copy* backup with the other credential into a
+new separate permanent parent. Match the edited logical digest and counts.
+An original migration backup is not a substitute for the post-edit backup.
+Backup-generation verification is shown per session; retain the backup path.
+Separate folder placement alone is not protection against disk failure;
+prefer a separate physical device. No keys, paths or case content in copied
+verification summaries. Do not select any of the vaults as code destinations.
+
+Tests:
+`node --test desktop/security-pilot/secure-desktop/workingWorkspace.test.mjs`
+
+Optional generated actual-scale test:
+`PROVEIT_WORKING_SCALE=1 node --test --test-name-pattern=actual-scale desktop/security-pilot/secure-desktop/workingWorkspace.test.mjs`

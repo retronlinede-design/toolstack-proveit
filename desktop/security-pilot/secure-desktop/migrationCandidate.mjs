@@ -26,7 +26,7 @@ export function selectedParent(path) {
   const parent=realpathSync(path);
   assert(lstatSync(parent).isDirectory()&&!within(realpathSync(tmpdir()),parent),"Choose a permanent directory.");
   for(let p=parent;;p=dirname(p)) {
-    assert(![CANDIDATE_PREFIX,BACKUP_PREFIX,"proveit-synthetic-encrypted-workspace-"].some(prefix=>basename(p).startsWith(prefix)),"Choose a folder outside existing vaults and backup generations.");
+    assert(![CANDIDATE_PREFIX,BACKUP_PREFIX,"proveit-synthetic-encrypted-workspace-","proveit-encrypted-working-"].some(prefix=>basename(p).startsWith(prefix)),"Choose a folder outside existing vaults and backup generations.");
     if(dirname(p)===p)break;
   }
   return parent;

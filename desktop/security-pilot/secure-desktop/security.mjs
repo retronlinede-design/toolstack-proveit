@@ -4,11 +4,13 @@ import { trustedPilotSender, PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset,
   restrictPilotContents, restrictPilotSession } from "../../pilot/security.mjs";
 import { ACTIONS, validateArgs, PilotError } from "./controller.mjs";
 import { recoveryFailureMessages, unlockFailureMessages } from "./candidateReader.mjs";
+import { workingErrors } from "./workingWorkspace.mjs";
 import { replacementFailureMessages } from "./recoveryKeyReplacement.mjs";
 export { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, restrictPilotContents, restrictPilotSession };
 export const CHANNEL_PREFIX = "proveit-secure-pilot:";
 const ERRORS = Object.freeze({
   INVALID_REQUEST: "Unsupported request.",
+  ...workingErrors,
   CANDIDATE_LOCK_FIRST: "Close or lock the current workspace before changing its selection.",
   CANDIDATE_LOCKED: "Unlock the real encrypted candidate first.",
   CANDIDATE_FOLDER_FAILED: "Select the exact verified encrypted candidate folder, not its parent, backup or generated workspace.",

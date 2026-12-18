@@ -13,6 +13,50 @@
     <aside class="notice"><strong>Your encrypted workspace is separate from the generated test workspaces.</strong> Open your real migration candidate read-only, or recover its encrypted backup into a new folder. Browser data is not connected. Editing real cases is not enabled yet.</aside>
     <section id="welcome" hidden>
       <div class="intro"><h1>Welcome to your secure workspace</h1><p>Open your encrypted workspace, recover a backup, or continue migration.</p></div>
+      <article id="workingPanel" class="card">
+        <h2>Encrypted working copy — storage validation</h2>
+        <div id="workingChoose">
+          <p>Create a separate writable copy from your verified migration backup. Only a dedicated generated validation case can be saved in this stage. Existing cases remain unchanged.</p>
+          <div class="row"><button data-action="chooseWorking" class="primary">Open existing working copy</button></div>
+          <form id="workingCreateForm">
+            <label for="workingCreateMethod">Create working copy from verified migration backup using</label>
+            <select id="workingCreateMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
+            <label id="workingCreateLabel" for="workingCreateCredential">Workspace passphrase</label><input id="workingCreateCredential" type="password" maxlength="160" autocomplete="off" required>
+            <button type="submit">Create new working copy</button>
+          </form>
+          <form id="workingRecoverForm">
+            <label for="workingRecoverMethod">Recover an encrypted working-copy backup using</label>
+            <select id="workingRecoverMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
+            <label id="workingRecoverLabel" for="workingRecoverCredential">Workspace passphrase</label><input id="workingRecoverCredential" type="password" maxlength="160" autocomplete="off" required>
+            <button type="submit">Recover working copy to new folder</button>
+          </form>
+        </div>
+        <div id="workingLocked" hidden>
+          <p id="workingLockedPath" class="path"></p>
+          <form id="workingUnlockForm">
+            <label for="workingUnlockMethod">Unlock using</label><select id="workingUnlockMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
+            <label id="workingUnlockLabel" for="workingUnlockCredential">Workspace passphrase</label><input id="workingUnlockCredential" type="password" maxlength="160" autocomplete="off" required>
+            <button type="submit" class="primary">Unlock working copy</button>
+          </form>
+          <div class="row"><button data-action="closeWorking">Back to welcome</button></div>
+        </div>
+        <div id="workingUnlocked" hidden>
+          <p id="workingOpenPath" class="path"></p><p id="workingCounts"></p>
+          <p class="health">Encrypted database verified · Exclusive writer lock held</p>
+          <div class="action"><div><strong>Save generated validation case</strong><p>One new test incident, evidence record and original in an atomic transaction.</p></div><button data-action="saveWorkingValidation">Save validation</button></div>
+          <div class="action"><div><strong>Edit generated validation incident</strong><p>Verify a new case revision without changing other case records.</p></div><button data-action="editWorkingValidation">Edit validation</button></div>
+          <p id="workingValidation"></p>
+          <form id="workingCheckpointForm" class="restore">
+            <strong>Create a separate encrypted working-copy backup</strong><p>Independently verify the checkpoint using your credential. Existing backups stay untouched.</p>
+            <label for="workingCheckpointMethod">Verify using</label><select id="workingCheckpointMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
+            <label id="workingCheckpointLabel" for="workingCheckpointCredential">Workspace passphrase</label><input id="workingCheckpointCredential" type="password" maxlength="160" autocomplete="off" required>
+            <button type="submit">Create verified working backup</button>
+          </form>
+          <p id="workingBackupState"></p><p id="workingBackupPath" class="path"></p>
+          <div class="row"><button data-action="openWorkingApp" class="primary">Open ProveIt read-only</button><button data-action="copyWorkingResult">Copy verification result</button><button data-action="lockWorking">Lock working copy</button></div>
+          <p>Closing the ProveIt view locks the working copy. Real case edits and file capture are not enabled in this validation stage.</p>
+        </div>
+      </article>
       <article id="candidatePanel" class="card"><h2>Encrypted case workspace</h2>
         <div id="candidateChoose"><p>Choose the exact completed encrypted workspace folder created by migration.</p>
           <div class="row"><button data-action="chooseCandidate" class="primary">Open encrypted workspace</button></div>

@@ -10,7 +10,7 @@ function message(text, error = false) {
   document.querySelector(".result").dataset.busy = String(busy);
 }
 function clearCredentials() {
-  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm", "candidateUnlockCredential", "candidateRecoverCredential", "replacementPassword", "replacementConfirmKey"]) $(id).value = "";
+  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm", "candidateUnlockCredential", "candidateRecoverCredential", "replacementPassword", "replacementConfirmKey", "workingCreateCredential", "workingRecoverCredential", "workingUnlockCredential", "workingCheckpointCredential"]) $(id).value = "";
 }
 function syncControls() {
   document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
@@ -30,6 +30,8 @@ function syncControls() {
     document.querySelector('[data-action="finishMigration"]').disabled=busy||!$("migrationKeySaved").checked||!$("migrationKey").value;
     return;
   }
+  document.querySelector('[data-action="saveWorkingValidation"]').disabled=busy||!!model.working?.summary?.validation;
+  document.querySelector('[data-action="editWorkingValidation"]').disabled=busy||!model.working?.summary?.validation||!!model.working?.summary?.validation?.reviewed;
   $("acknowledge").disabled = busy || !$("recoverySaved").checked || !$("recoveryKey").value;
   document.querySelector('[data-action="saveSample"]').disabled = busy || !model.canSave;
   for(const action of ["checkpoint","makeDurable","externalBackup"]) document.querySelector('[data-action="'+action+'"]').disabled = busy || !model.caseCount || model.missingReferences !== 0;
@@ -42,9 +44,22 @@ function render(result) {
   const { recoveryKey, migrationRecoveryKey, replacementRecoveryKey, ...safeModel } = result;
   model = safeModel;
   const candidate=model.candidate||{state:"none"};
-  $("candidatePanel").hidden=!!model.migrationPrepared;
+  const working=model.working||{state:"none"};
+  const workingActive=working.state!=="none";
   const replacing=!!model.replacementPrepared||!!model.replacementResult;
-  $("otherWorkspaceOptions").hidden=candidate.state!=="none"||replacing;
+  $("workingPanel").hidden=candidate.state!=="none"||replacing||!!model.migrationPrepared;
+  $("workingChoose").hidden=workingActive;
+  $("workingLocked").hidden=working.state!=="locked";
+  $("workingUnlocked").hidden=working.state!=="unlocked";
+  $("workingLockedPath").textContent=working.state==="locked"?working.workspacePath:"";
+  $("workingOpenPath").textContent=working.state==="unlocked"?working.workspacePath:"";
+  const work=working.summary;
+  $("workingCounts").textContent=work?work.caseCount+" cases · "+work.originalCount+" verified originals · "+work.missingReferences+" known missing reference(s) · workspace revision "+work.workspaceRevision:"";
+  $("workingValidation").textContent=work?.validation?"Validation case revision "+work.validation.revision+" · "+(work.validation.reviewed?"Edit verified":"Initial save verified"):"";
+  $("workingBackupState").textContent=work?.backup?.verified?(work.backup.current?"Verified backup matches current workspace.":"Earlier backup verified; current workspace has newer changes."):"No working checkpoint verified in this session.";
+  $("workingBackupPath").textContent=working.backupPath||"";
+  $("candidatePanel").hidden=!!model.migrationPrepared||workingActive;
+  $("otherWorkspaceOptions").hidden=candidate.state!=="none"||replacing||workingActive;
   $("candidateChoose").hidden=candidate.state!=="none"||replacing;
   $("candidateLocked").hidden=candidate.state!=="locked";
   $("candidateUnlocked").hidden=candidate.state!=="unlocked";
@@ -81,8 +96,8 @@ function render(result) {
   $("candidatePath").textContent=model.migrationResult?.workspacePath||"";
   $("candidateBackupPath").textContent=model.migrationResult?.backupPath||"";
   for (const section of sections) $(section).hidden = section !== state;
-  $("state").textContent = candidate.state!=="none"?(candidate.state==="locked"?"Encrypted workspace locked":"Read-only workspace unlocked"):stateLabels[state];
-  $("state").dataset.state = candidate.state!=="none"?candidate.state:state;
+  $("state").textContent = workingActive?(working.state==="locked"?"Working copy locked":"Working copy unlocked"):candidate.state!=="none"?(candidate.state==="locked"?"Encrypted workspace locked":"Read-only workspace unlocked"):stateLabels[state];
+  $("state").dataset.state = workingActive?working.state:candidate.state!=="none"?candidate.state:state;
   if (state !== "recovery") {
     $("recoveryKey").value = "";
     $("recoverySaved").checked = false;
@@ -129,6 +144,7 @@ function unavailable() {
   $("candidatePath").textContent="";$("candidateBackupPath").textContent="";
   $("readerWorkspacePath").textContent="";$("readerOpenPath").textContent="";$("readerSummary").textContent="";
   $("replacementPlannedWorkspace").textContent="";$("replacementPlannedBackup").textContent="";
+  for(const id of ["workingLockedPath","workingOpenPath","workingCounts","workingValidation","workingBackupState","workingBackupPath"])$(id).textContent="";
   $("replacementKey").value="";$("replacementWorkspacePath").textContent="";$("replacementBackupPath").textContent="";$("replacementSummary").textContent="";
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
@@ -169,7 +185,8 @@ async function run(action, credential) {
     message("Desktop session unavailable. Close and reopen the pilot.", true);
   } finally { busy = false; credential = undefined; syncControls(); document.querySelector(".result").dataset.busy = "false"; }
 }
-for(const [prefix,passwordAction,recoveryAction] of [["candidateUnlock","unlockCandidatePassword","unlockCandidateRecovery"],["candidateRecover","recoverCandidatePassword","recoverCandidateRecovery"]]){
+for(const [prefix,passwordAction,recoveryAction] of [["candidateUnlock","unlockCandidatePassword","unlockCandidateRecovery"],["candidateRecover","recoverCandidatePassword","recoverCandidateRecovery"],
+  ["workingCreate","createWorkingPassword","createWorkingRecovery"],["workingRecover","recoverWorkingPassword","recoverWorkingRecovery"],["workingUnlock","unlockWorkingPassword","unlockWorkingRecovery"],["workingCheckpoint","checkpointWorkingPassword","checkpointWorkingRecovery"]]){
   $(prefix+"Form").addEventListener("submit",event=>{
     event.preventDefault();
     const credential=$(prefix+"Credential").value;

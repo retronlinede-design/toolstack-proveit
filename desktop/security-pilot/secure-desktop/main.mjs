@@ -21,14 +21,15 @@ let window, viewer, controller, removeHandlers, removeCaseHandlers, caseActive =
 const OPEN_CASE = "proveit-secure-pilot:openCaseView";
 const OPEN_FULL = "proveit-secure-pilot:openFullApp";
 const OPEN_CANDIDATE = "proveit-secure-pilot:openCandidateApp";
+const OPEN_WORKING = "proveit-secure-pilot:openWorkingApp";
 const viewSessions = new Map();
-async function openCaseView(event, full, candidate, ...args) {
+async function openCaseView(event, full, candidate, working, ...args) {
   if (!trustedPilotSender(event, window.webContents) || args.length || caseActive || stopping) return { error: "Rejected case request." };
   caseActive = true;
   try {
     // Check build before changing the test vault.
     const folder = full ? "full-app" : "case-view";
-    const sessionName=candidate?"candidate-full-app":folder;
+    const sessionName=working?"working-read-only-app":candidate?"candidate-full-app":folder;
     let viewSession = viewSessions.get(sessionName);
     if (!viewSession) {
       const assets = caseAssets(fileURLToPath(new URL(folder + "/dist/", import.meta.url)));
@@ -36,18 +37,19 @@ async function openCaseView(event, full, candidate, ...args) {
       configureCaseSession(viewSession, assets, {generatedImages:full&&!candidate,candidateImages:candidate});
       viewSessions.set(sessionName,viewSession);
     }
-    if(candidate)await controller.candidateView("snapshot");
+    if(working)await controller.workingView("snapshot");
+    else if(candidate)await controller.candidateView("snapshot");
     else if (full) await controller.fullView("prepare");
     else await controller.caseView("prepare");
     if (stopping || window.isDestroyed()) throw new Error("Session closing.");
-    viewer = new BrowserWindow({ parent: window, modal: true, title: candidate?"ProveIt · Encrypted workspace — Read only":"ProveIt · Generated case file", width: 1200, height: 850,
+    viewer = new BrowserWindow({ parent: window, modal: true, title: working?"ProveIt · Working copy — Read only view":candidate?"ProveIt · Encrypted workspace — Read only":"ProveIt · Generated case file", width: 1200, height: 850,
       minWidth: 720, minHeight: 600, backgroundColor: "#07111f", show: false,
       webPreferences: { session: viewSession, preload: fileURLToPath(new URL(folder + (candidate?"/candidate-preload.cjs":"/preload.cjs"), import.meta.url)),
         sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
         webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, devTools: false, navigateOnDragDrop: false, spellcheck: false } });
     viewer.removeMenu();
     restrictPilotContents(viewer.webContents);
-    removeCaseHandlers = candidate?installCandidateHandlers(ipcMain,viewer.webContents,controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
+    removeCaseHandlers = candidate?installCandidateHandlers(ipcMain,viewer.webContents,working?{candidateView:controller.workingView}:controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
     const closed = new Promise(resolve => viewer.once("closed", resolve));
     let loaded = false;
     viewer.webContents.on("did-finish-load", () => { if (loaded) app.quit(); loaded = true; });
@@ -57,6 +59,7 @@ async function openCaseView(event, full, candidate, ...args) {
     await closed;
     await controller.waitForIdle();
     if (stopping) return { error: "Workspace closing." };
+    if(working)return await controller.execute("lockWorking");
     if(candidate)return await controller.execute("lockCandidate");
     if (full) await controller.fullView("discard");
     return await controller.execute("status");
@@ -87,7 +90,7 @@ async function start() {
       return result.canceled ? [] : result.filePaths;
     },
     chooseDestination: async purpose => {
-      const title=purpose==="replacement-workspace"?"Choose parent folder for the NEW encrypted workspace":purpose==="replacement-backup"?"Choose a separate parent folder for the NEW encrypted backup":purpose==="migration-recovery"?"Choose a new permanent folder for the recovered encrypted candidate":purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
+      const title=purpose==="working-workspace"?"Choose permanent parent for a NEW writable working copy":purpose==="working-backup"?"Choose separate parent for the encrypted working backup":purpose==="working-recovery"?"Choose a separate parent for the recovered working copy":purpose==="replacement-workspace"?"Choose parent folder for the NEW encrypted workspace":purpose==="replacement-backup"?"Choose a separate parent folder for the NEW encrypted backup":purpose==="migration-recovery"?"Choose a new permanent folder for the recovered encrypted candidate":purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
       const result=await dialog.showOpenDialog(window,{title,defaultPath:app.getPath("documents"),properties:["openDirectory","createDirectory"],buttonLabel:"Select folder"});
       return result.canceled?null:result.filePaths[0];
     },
@@ -105,6 +108,14 @@ async function start() {
     },
     chooseCandidateBackup:async()=>{
       const result=await dialog.showOpenDialog(window,{title:"Select the exact encrypted migration backup folder",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select encrypted backup"});
+      return result.canceled?null:result.filePaths[0];
+    },
+    chooseWorking:async()=>{
+      const result=await dialog.showOpenDialog(window,{title:"Select exact encrypted working-copy folder",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select working copy"});
+      return result.canceled?null:result.filePaths[0];
+    },
+    chooseWorkingBackup:async()=>{
+      const result=await dialog.showOpenDialog(window,{title:"Select exact encrypted working-copy backup",defaultPath:app.getPath("documents"),properties:["openDirectory"],buttonLabel:"Select working backup"});
       return result.canceled?null:result.filePaths[0];
     },
     chooseBrowserBackup: async () => {
@@ -131,9 +142,10 @@ async function start() {
   window.removeMenu();
   restrictPilotContents(window.webContents);
   removeHandlers = installSecureHandlers(ipcMain, window.webContents, controller, () => !caseActive);
-  ipcMain.handle(OPEN_CASE, (event,...args)=>openCaseView(event,false,false,...args));
-  ipcMain.handle(OPEN_FULL, (event,...args)=>openCaseView(event,true,false,...args));
-  ipcMain.handle(OPEN_CANDIDATE,(event,...args)=>openCaseView(event,true,true,...args));
+  ipcMain.handle(OPEN_CASE, (event,...args)=>openCaseView(event,false,false,false,...args));
+  ipcMain.handle(OPEN_FULL, (event,...args)=>openCaseView(event,true,false,false,...args));
+  ipcMain.handle(OPEN_CANDIDATE,(event,...args)=>openCaseView(event,true,true,false,...args));
+  ipcMain.handle(OPEN_WORKING,(event,...args)=>openCaseView(event,true,true,true,...args));
   // Close the decrypted session if the renderer terminates or reloads. Quit
   // rather than leave a background unlocked vault. Initial navigation excluded.
   window.webContents.on("render-process-gone", () => app.quit());
@@ -152,6 +164,7 @@ app.on("before-quit", event => {
   ipcMain.removeHandler(OPEN_CASE);
   ipcMain.removeHandler(OPEN_FULL);
   ipcMain.removeHandler(OPEN_CANDIDATE);
+  ipcMain.removeHandler(OPEN_WORKING);
   removeCaseHandlers?.();
   if (viewer && !viewer.isDestroyed()) viewer.destroy();
   (controller?.close() || Promise.resolve()).catch(() => { process.exitCode = 1; }).finally(() => { stopped = true; app.quit(); });
