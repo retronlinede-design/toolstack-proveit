@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { trustedPilotSender } from "../../pilot/security.mjs";
 import { CASE_URL, caseAssets, configureCaseSession, installCaseHandlers, caseError } from "./caseViewSecurity.mjs";
-import { installFullHandlers, installCandidateHandlers } from "./fullAppSecurity.mjs";
+import { installFullHandlers, installCandidateHandlers, installLiveHandlers } from "./fullAppSecurity.mjs";
+import { liveExtensions } from "./liveAttachments.mjs";
 import { createSecureDesktopController } from "./controller.mjs";
 import { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, installSecureHandlers, restrictPilotContents, restrictPilotSession } from "./security.mjs";
 
@@ -16,7 +17,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: "proveit-test", privileges: { st
 const profile = mkdtempSync(join(realpathSync(tmpdir()), "proveit-secure-pilot-profile-"));
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
-app.setName("ProveIt Secure Workspace — Synthetic Pilot");
+app.setName("ProveIt Secure Workspace");
 let window, viewer, controller, removeHandlers, removeCaseHandlers, caseActive = false, stopping = false, stopped = false;
 const OPEN_CASE = "proveit-secure-pilot:openCaseView";
 const OPEN_FULL = "proveit-secure-pilot:openFullApp";
@@ -29,7 +30,8 @@ async function openCaseView(event, full, candidate, working, ...args) {
   try {
     // Check build before changing the test vault.
     const folder = full ? "full-app" : "case-view";
-    const sessionName=working?"working-read-only-app":candidate?"candidate-full-app":folder;
+    const live=working&&(await controller.workingView("snapshot")).liveWorkspace===true;
+    const sessionName=live?"live-full-app":working?"working-read-only-app":candidate?"candidate-full-app":folder;
     let viewSession = viewSessions.get(sessionName);
     if (!viewSession) {
       const assets = caseAssets(fileURLToPath(new URL(folder + "/dist/", import.meta.url)));
@@ -42,14 +44,14 @@ async function openCaseView(event, full, candidate, working, ...args) {
     else if (full) await controller.fullView("prepare");
     else await controller.caseView("prepare");
     if (stopping || window.isDestroyed()) throw new Error("Session closing.");
-    viewer = new BrowserWindow({ parent: window, modal: true, title: working?"ProveIt · Working copy — Read only view":candidate?"ProveIt · Encrypted workspace — Read only":"ProveIt · Generated case file", width: 1200, height: 850,
+    viewer = new BrowserWindow({ parent: window, modal: true, title: live?"ProveIt · Encrypted case workspace":working?"ProveIt · Working copy — Read only view":candidate?"ProveIt · Encrypted workspace — Read only":"ProveIt · Generated case file", width: 1200, height: 850,
       minWidth: 720, minHeight: 600, backgroundColor: "#07111f", show: false,
-      webPreferences: { session: viewSession, preload: fileURLToPath(new URL(folder + (candidate?"/candidate-preload.cjs":"/preload.cjs"), import.meta.url)),
+      webPreferences: { session: viewSession, preload: fileURLToPath(new URL(folder + (live?"/live-preload.cjs":candidate?"/candidate-preload.cjs":"/preload.cjs"), import.meta.url)),
         sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
         webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, devTools: false, navigateOnDragDrop: false, spellcheck: false } });
     viewer.removeMenu();
     restrictPilotContents(viewer.webContents);
-    removeCaseHandlers = candidate?installCandidateHandlers(ipcMain,viewer.webContents,working?{candidateView:controller.workingView}:controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
+    removeCaseHandlers = live?installLiveHandlers(ipcMain,viewer.webContents,controller):candidate?installCandidateHandlers(ipcMain,viewer.webContents,working?{candidateView:controller.workingView}:controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
     const closed = new Promise(resolve => viewer.once("closed", resolve));
     let loaded = false;
     viewer.webContents.on("did-finish-load", () => { if (loaded) app.quit(); loaded = true; });
@@ -59,11 +61,13 @@ async function openCaseView(event, full, candidate, working, ...args) {
     await closed;
     await controller.waitForIdle();
     if (stopping) return { error: "Workspace closing." };
-    if(working)return await controller.execute("lockWorking");
+    if(working){
+      try{return await controller.execute("lockWorking");}catch{return await controller.execute("status");}
+    }
     if(candidate)return await controller.execute("lockCandidate");
     if (full) await controller.fullView("discard");
     return await controller.execute("status");
-  } catch (error) { return candidate ? {error:"Could not open the read-only encrypted workspace. Return to the dashboard and unlock again.",code:"CANDIDATE_OPEN_FAILED"} : caseError(error); }
+  } catch (error) { return candidate ? {error:"Could not open the encrypted workspace. Return to the dashboard and unlock again.",code:"CANDIDATE_OPEN_FAILED"} : caseError(error); }
   finally {
     removeCaseHandlers?.(); removeCaseHandlers = undefined;
     if (viewer && !viewer.isDestroyed()) viewer.destroy();
@@ -82,6 +86,11 @@ async function start() {
   });
   controller = createSecureDesktopController({
     copyToClipboard: text => clipboard.writeText(text),
+    chooseLiveFiles: async()=>{
+      if(!viewer||viewer.isDestroyed()||stopping)return [];
+      const result=await dialog.showOpenDialog(viewer,{title:"Select original evidence files",properties:["openFile","multiSelections"],filters:[{name:"Supported evidence files",extensions:[...liveExtensions]}]});
+      return result.canceled?[]:result.filePaths;
+    },
     chooseTestFiles: async ({directory}) => {
       if (!viewer || viewer.isDestroyed() || stopping) return [];
       const result = await dialog.showOpenDialog(viewer, { title: "Select generated test files only",

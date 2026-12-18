@@ -40,6 +40,8 @@ if (process.isMainFrame) {
     copyCandidateResult: () => invoke("copyCandidateResult"),
     openCandidateApp: () => invoke("openCandidateApp"),
     chooseWorking: () => invoke("chooseWorking"),
+    createLiveWorkingPassword: password => invoke("createLiveWorkingPassword",password),
+    createLiveWorkingRecovery: identity => invoke("createLiveWorkingRecovery",identity),
     createWorkingPassword: password => invoke("createWorkingPassword",password),
     createWorkingRecovery: identity => invoke("createWorkingRecovery",identity),
     recoverWorkingPassword: password => invoke("recoverWorkingPassword",password),

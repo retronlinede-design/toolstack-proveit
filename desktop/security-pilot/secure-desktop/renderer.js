@@ -54,6 +54,12 @@ function render(result) {
   $("workingLockedPath").textContent=working.state==="locked"?working.workspacePath:"";
   $("workingOpenPath").textContent=working.state==="unlocked"?working.workspacePath:"";
   const work=working.summary;
+  $("legacyTools").hidden=workingActive;
+  if(candidate.state!=="none"||replacing||model.migrationPrepared||model.migrationCheck||model.migrationResult)$("legacyTools").open=true;
+  $("validationTools").hidden=working.liveWorkspace===true;
+  document.querySelector('[data-action="openWorkingApp"]').textContent=working.liveWorkspace===true?"Open ProveIt":"Open validation copy read-only";
+  $("workingModeNote").textContent=working.liveWorkspace===true?"Closing ProveIt locks the workspace. Incident and evidence editing is enabled.":"Validation copy only. Do not use for real case work.";
+
   $("workingCounts").textContent=work?work.caseCount+" cases · "+work.originalCount+" verified originals · "+work.missingReferences+" known missing reference(s) · workspace revision "+work.workspaceRevision:"";
   $("workingValidation").textContent=work?.validation?"Validation case revision "+work.validation.revision+" · "+(work.validation.reviewed?"Edit verified":"Initial save verified"):"";
   $("workingBackupState").textContent=work?.backup?.verified?(work.backup.current?"Verified backup matches current workspace.":"Earlier backup verified; current workspace has newer changes."):"No working checkpoint verified in this session.";
@@ -186,7 +192,7 @@ async function run(action, credential) {
   } finally { busy = false; credential = undefined; syncControls(); document.querySelector(".result").dataset.busy = "false"; }
 }
 for(const [prefix,passwordAction,recoveryAction] of [["candidateUnlock","unlockCandidatePassword","unlockCandidateRecovery"],["candidateRecover","recoverCandidatePassword","recoverCandidateRecovery"],
-  ["workingCreate","createWorkingPassword","createWorkingRecovery"],["workingRecover","recoverWorkingPassword","recoverWorkingRecovery"],["workingUnlock","unlockWorkingPassword","unlockWorkingRecovery"],["workingCheckpoint","checkpointWorkingPassword","checkpointWorkingRecovery"]]){
+  ["workingCreate","createLiveWorkingPassword","createLiveWorkingRecovery"],["workingRecover","recoverWorkingPassword","recoverWorkingRecovery"],["workingUnlock","unlockWorkingPassword","unlockWorkingRecovery"],["workingCheckpoint","checkpointWorkingPassword","checkpointWorkingRecovery"]]){
   $(prefix+"Form").addEventListener("submit",event=>{
     event.preventDefault();
     const credential=$(prefix+"Credential").value;

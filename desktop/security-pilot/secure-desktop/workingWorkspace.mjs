@@ -10,8 +10,10 @@ import { describe,logicalDigest,hashFile,selectedParent,parents } from "./migrat
 import { verifyCandidateBackup,previewOriginal } from "./candidateReader.mjs";
 import { DB,PASSWORD,RECOVERY,writeExclusive,flush } from "./bundles.mjs";
 import { WRITER_LOCK,initializeWriterLock,acquireWriterLock } from "./workingWriterLock.mjs";
+import { liveCaseView } from "./liveRecords.mjs";
 import { normalizeStoredCase } from "../../../src/domain/caseNormalization.js";
 
+export const isLiveWorking=paths=>paths?.marker?.purpose==="live";
 export const WORKING_BACKUP_PREFIX="proveit-encrypted-working-backup-";
 export const WORKING_READY="working-ready.json",WORKING_BACKUP_READY="working-backup.json";
 const WORKSPACE_FORMAT="PROVEIT-WORKING-WORKSPACE-v1",BACKUP_FORMAT="PROVEIT-WORKING-BACKUP-v1";
@@ -28,6 +30,7 @@ const file=(root,name,max,empty=false)=>{
   return path;
 };
 const exact=(value,keys)=>value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).sort().join(",")===[...keys].sort().join(",");
+const purposeValid=(value,keys)=>exact(value,keys)||(exact(value,[...keys,"purpose"])&&value.purpose==="live");
 const uuid=value=>typeof value==="string"&&new RegExp("^"+UUID+"$").test(value);
 const entry=value=>exact(value,["size","sha256"])&&Number.isSafeInteger(value.size)&&value.size>0&&SHA.test(value.sha256);
 const json=(root,name)=>JSON.parse(readFileSync(file(root,name,65536),"utf8"));
@@ -47,6 +50,7 @@ const copy=async(from,to,expected)=>{
 };
 function safeRemove(path){for(const suffix of ["","-wal","-shm","-journal"])rmSync(path+suffix,{force:true});}
 export const workingErrors=Object.freeze({
+  WORKING_LIVE_ONLY:"This action is unavailable for the selected workspace type.",
   WORKING_SOURCE:"W01 · Select a complete verified encrypted backup of the correct type.",
   WORKING_CREDENTIAL:"W02 · The selected key envelope could not be unlocked.",
   WORKING_DESTINATION:"W03 · Select a new permanent parent folder outside existing workspaces and backups.",
@@ -64,7 +68,7 @@ export function workingPaths(selected){
   const root=realRoot(selected,WORKING_PREFIX);
   assert(readFileSync(file(root,WORKING_MARKER,1024),"utf8")===WORKING_MARKER_TEXT,"Working marker differs.");
   const marker=json(root,WORKING_READY);
-  assert(exact(marker,["format","workspaceId","validationId","sourceSha256","baselineLogicalSha256","initialLogicalSha256","envelopes"])&&marker.format===WORKSPACE_FORMAT&&uuid(marker.workspaceId)&&basename(root)===WORKING_PREFIX+marker.workspaceId&&uuid(marker.validationId)
+  assert(purposeValid(marker,["format","workspaceId","validationId","sourceSha256","baselineLogicalSha256","initialLogicalSha256","envelopes"])&&marker.format===WORKSPACE_FORMAT&&uuid(marker.workspaceId)&&basename(root)===WORKING_PREFIX+marker.workspaceId&&uuid(marker.validationId)
     &&[marker.sourceSha256,marker.baselineLogicalSha256,marker.initialLogicalSha256].every(x=>SHA.test(x))&&exact(marker.envelopes,[PASSWORD,RECOVERY]),"Working directory not ready.");
   for(const name of FILES)file(root,name,name===DB?MAX_DB:65536);
   for(const name of [PASSWORD,RECOVERY])assert(entry(marker.envelopes[name]),"Invalid envelope fingerprint.");
@@ -82,7 +86,7 @@ export async function verifyWorkingBackup(selected){
   const root=realRoot(selected,WORKING_BACKUP_PREFIX);
   assert(equal(readdirSync(root).sort(),[...FILES,WORKING_BACKUP_READY].sort()),"Unexpected working backup files.");
   const manifest=json(root,WORKING_BACKUP_READY);
-  assert(exact(manifest,["format","files","sourceSha256","baselineLogicalSha256","logicalSha256","validationId","sourceWorkspaceId"])&&manifest.format===BACKUP_FORMAT
+  assert(purposeValid(manifest,["format","files","sourceSha256","baselineLogicalSha256","logicalSha256","validationId","sourceWorkspaceId"])&&manifest.format===BACKUP_FORMAT
     &&[manifest.sourceSha256,manifest.baselineLogicalSha256,manifest.logicalSha256].every(x=>SHA.test(x))&&uuid(manifest.validationId)&&uuid(manifest.sourceWorkspaceId)&&exact(manifest.files,FILES),"Invalid working backup manifest.");
   for(const name of FILES)assert(entry(manifest.files[name])&&equal(await hashFile(file(root,name,name===DB?MAX_DB:65536)),manifest.files[name]),"Working backup checksum differs.");
   return {root,manifest};
@@ -95,7 +99,7 @@ async function inspectCopy(root,path,key,expectedDigest){
     return snapshot;
   }finally{vault.close();}
 }
-export async function createWorkingCopy({selected,destination,credentials,kind="migration"}){
+export async function createWorkingCopy({selected,destination,credentials,kind="migration",purpose="validation"}){
   let phase="SOURCE",root,allocated=false;
   try{
     assert(["migration","working"].includes(kind),"Unknown source kind.");
@@ -116,11 +120,13 @@ export async function createWorkingCopy({selected,destination,credentials,kind="
     phase="VERIFY";
     const snapshot=await inspectCopy(root,join(root,DB),copiedKey,manifest.logicalSha256);
     const validationId=kind==="migration"?randomUUID():manifest.validationId;
+    const live=kind==="migration"?purpose==="live":manifest.purpose==="live";
+    if(live)assert(!snapshot.cases.some(x=>x.id.startsWith("generated-storage-10a-")),"Validation copy cannot be promoted.");
     if(kind==="migration")assert(!snapshot.cases.some(x=>x.id==="generated-storage-10a-"+validationId),"Validation ID collision.");
     initializeWriterLock(root,copiedKey,workspaceId);
     for(const name of FILES)assert(equal(await hashFile(join(root,name)),manifest.files[name]),"New copy changed during verification.");
     assert(equal((await verify(source.root)).manifest,manifest),"Source backup changed.");
-    const marker={format:WORKSPACE_FORMAT,workspaceId,validationId,sourceSha256:manifest.sourceSha256,
+    const marker={format:WORKSPACE_FORMAT,workspaceId,validationId,...(live?{purpose:"live"}:{}),sourceSha256:manifest.sourceSha256,
       baselineLogicalSha256:kind==="migration"?manifest.logicalSha256:manifest.baselineLogicalSha256,initialLogicalSha256:manifest.logicalSha256,
       envelopes:{[PASSWORD]:manifest.files[PASSWORD],[RECOVERY]:manifest.files[RECOVERY]}};
     writeExclusive(join(root,WORKING_READY),JSON.stringify(marker));
@@ -144,6 +150,7 @@ export async function openWorkingCopy(selected,credentials){
     vault=createWorkingAdapter(key,paths.root).open(join(paths.root,DB));
     const snapshot=await describe(vault);
     assert(snapshot.verification.encrypted&&snapshot.verification.syntheticOnly===false,"Working vault not verified.");
+    if(isLiveWorking(paths))assert(!snapshot.cases.some(x=>x.id.startsWith("generated-storage-10a-")),"Validation data cannot be opened live.");
     return {paths,key,guard,vault,snapshot};
   }catch(error){
     try{vault?.close();}finally{guard?.close();}
@@ -167,6 +174,7 @@ function validationSummary(session){
 // The first writable stage deliberately uses a single generated validation
 // case on the real encrypted copy, not the user's migrated case records.
 export async function saveWorkingValidation(session,edit=false){
+  if(isLiveWorking(session.paths))fail("WORKING_LIVE_ONLY");
   const {vault,paths}=session,previous=session.snapshot,ids=validationIds(paths.marker);
   const existing=previous.cases.find(x=>x.id===ids.caseId);
   if(edit&&!existing)fail("WORKING_VALIDATION");
@@ -213,7 +221,7 @@ export async function checkpointWorkingCopy(session,destination,credentials){
     await copy(join(backupRoot,DB),restorePath,files[DB]);
     await inspectCopy(paths.root,restorePath,backupKey,digest);
     assert(logicalDigest(await describe(vault))===digest,"Active workspace changed during checkpoint.");
-    const manifest={format:BACKUP_FORMAT,files,sourceSha256:paths.marker.sourceSha256,baselineLogicalSha256:paths.marker.baselineLogicalSha256,
+    const manifest={format:BACKUP_FORMAT,files,...(isLiveWorking(paths)?{purpose:"live"}:{}),sourceSha256:paths.marker.sourceSha256,baselineLogicalSha256:paths.marker.baselineLogicalSha256,
       logicalSha256:digest,validationId:paths.marker.validationId,sourceWorkspaceId:paths.marker.workspaceId};
     writeExclusive(join(backupRoot,WORKING_BACKUP_READY),JSON.stringify(manifest));
     await verifyWorkingBackup(backupRoot);
@@ -228,7 +236,7 @@ export async function checkpointWorkingCopy(session,destination,credentials){
 }
 export function workingSummary(session,placement,backup){
   const {snapshot,paths}=session,info=snapshot.verification,digest=logicalDigest(snapshot);
-  return {workingCopy:true,encrypted:true,verified:true,writerLocked:true,sourceSha256:paths.marker.sourceSha256,baselineLogicalSha256:paths.marker.baselineLogicalSha256,
+  return {workingCopy:true,liveWorkspace:isLiveWorking(paths),encrypted:true,verified:true,writerLocked:true,sourceSha256:paths.marker.sourceSha256,baselineLogicalSha256:paths.marker.baselineLogicalSha256,
     logicalSha256:digest,initialCopyMatch:digest===paths.marker.initialLogicalSha256,caseCount:info.caseCount,folderCount:info.folderCount,quickCaptureCount:info.quickCaptureCount,
     recordCounts:info.recordCounts,originalCount:info.imageCount,missingReferences:info.currentMissingReferences,workspaceRevision:info.workspaceRevision,
     validation:validationSummary(session),placement:placement||null,
@@ -239,7 +247,7 @@ export async function workingReadView(session,action,...args){
   const {snapshot,vault}=session;
   if(action==="snapshot"&&!args.length){
     const state=snapshot.workspace;
-    return {syntheticOnly:false,readOnly:true,cases:structuredClone(snapshot.cases),
+    return {syntheticOnly:false,readOnly:!isLiveWorking(session.paths),liveWorkspace:isLiveWorking(session.paths),cases:isLiveWorking(session.paths)?snapshot.cases.map(item=>liveCaseView(item,state)):structuredClone(snapshot.cases),
       workspace:{folders:structuredClone(state.folders),quickCaptures:structuredClone(state.quickCaptures),sequenceGroupMeta:structuredClone(state.sequenceGroupMeta),selectedCaseId:state.selectedCaseId,activeTab:state.activeTab},
       images:snapshot.images.map(([id])=>({id})),diagnostics:await vault.repository.getStorageDiagnostics(),inventory:await vault.repository.readAttachmentInventory()};
   }

@@ -4,3 +4,7 @@ main{width:min(980px,100%);margin:auto;padding:25px 32px 32px}.notice{font-size:
 #migrationResult{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:#111b26;border:1px solid var(--line);border-radius:6px;padding:12px;color:#c4d2de;font-size:12px;line-height:1.55}
 
 .reader-recovery-heading{margin-top:24px}
+
+.workspace-option { margin: 14px 0; }
+.workspace-option > summary { cursor: pointer; color: #b6d9d6; padding: 10px 0; font-weight: 600; }
+.workspace-option > form { margin-top: 8px; }

@@ -414,3 +414,64 @@ Tests:
 
 Optional generated actual-scale test:
 `PROVEIT_WORKING_SCALE=1 node --test --test-name-pattern=actual-scale desktop/security-pilot/secure-desktop/workingWorkspace.test.mjs`
+
+## STORAGE-10B — First real case editing release
+
+The welcome dashboard now prioritizes **Open workspace**, **First-time setup
+from migration backup**, and **Recover from backup**. Advanced migration,
+read-only candidates, key replacement and generated pilot tools are collapsed.
+No existing data or older generations are automatically removed or promoted.
+
+For first-time live use select **First-time setup from migration backup**,
+authenticate with the verified 09C backup credential and choose a permanent
+local workspace parent. The source must be a completed migration backup.
+A new marked live working copy is created with the exact migrated digest,
+without the STORAGE-10A validation case. Only copies explicitly created for
+live use, or recovered from a live working backup, can use the live preload.
+Old 10A working copies remain read-only in the full app and cannot be promoted
+through the UI. Do not select any of the validation/recovery-test folders as
+the main live workspace.
+
+Unlock, then click **Open ProveIt**. In the familiar case interface, create and
+edit **incidents and evidence** in existing non-PIN-locked cases. The native
+record boundary takes bounded named form fields, checks the exact case
+revision and existing original references, writes changed record fields and
+intended reciprocal incident/evidence links without normalizing unrelated
+stored case data, and atomically commits any newly selected originals. Legacy
+and unknown existing fields and all other original hashes remain unchanged.
+A post-commit readback compares the complete workspace; uncertain save locks
+the workspace and instructs the user to reopen before retrying. Legacy
+sequence-group membership is not editable in this release. PIN-locked cases
+can only be browsed with their existing UI access control; native writes are
+refused until native PIN authorization is implemented.
+
+**Select original files** invokes a native picker. Supported extensions: png,
+jpg, jpeg, gif, webp, pdf, txt, eml, doc, docx, xls, xlsx, csv. Limit 25 MiB per
+file, 12 new files and 64 MiB total per save. Selected regular files are read
+into memory and stored byte-for-byte, with verified checksum. File
+extensions do not prove safety or authenticity; executables or documents are
+never opened/executed by the native picker. Existing originals cannot be
+removed or replaced. Cancelling discards unsaved files. Supported raster/text
+preview is bounded; PDF/Word/Excel rendering and original export are not
+enabled here. Keep the source files separately.
+
+Closing the case interface locks the workspace. Unlock to create a separate
+verified working backup, copy its verification result, restart and reopen
+the exact same live workspace. For acceptance use a separate recovered copy
+from the new post-edit backup and compare logical fingerprint/counts using the
+recovery key. Retain all original migration and browser backups. Do not use
+the recovered test copy as primary. Local folder separation does not protect
+against disk failure; keep independent off-device copies. No automatic backup
+scheduler, installer, live GPT delta, case/folder management, deletion,
+document/ledger/strategy/party/issue editing, full report workflow or mobile
+sync in this release; the browser version must stay available until cutover
+and remaining features are accepted.
+
+Build the desktop renderer after installing the sources:
+`npm exec -- vite build --config desktop/security-pilot/secure-desktop/full-app/vite.config.mjs`
+
+Focused tests:
+`node --test --test-name-pattern="live workspace:" desktop/security-pilot/secure-desktop/workingWorkspace.test.mjs`
+`node --test desktop/security-pilot/secure-desktop/liveAttachments.test.mjs`
+Optional actual-scale generated test:
+`PROVEIT_LIVE_SCALE=1 node --test --test-name-pattern="actual-scale live editing" desktop/security-pilot/secure-desktop/workingWorkspace.test.mjs`

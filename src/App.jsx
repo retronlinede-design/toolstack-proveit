@@ -1,4 +1,4 @@
-import { localStorage, sessionStorage, desktopPilot, desktopReadOnly, readDiagnosticImages, readPilotWorkspace, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
+import { localStorage, sessionStorage, desktopPilot, desktopReadOnly, desktopLive, readDiagnosticImages, readPilotWorkspace, savePilotRecord, stagePilotAttachments, discardPilotAttachments, savePilotManagement } from "./platform/runtime.js";
 import { caseLoadDiagnostic } from "./domain/caseLoadDiagnostic.js";
 import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { workspaceRepository } from "./workspaceRepository.js";
@@ -2088,7 +2088,7 @@ export default function ProveItApp() {
       try {
         const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,recordType:"documents",recordId:editingDocumentId});
         setDocumentForm(prev => ({...prev,attachments:[...(prev.attachments || []),...staged]}));
-      } catch (error) { showAppNotice("error",error.message || "Could not select test files."); }
+      } catch (error) { showAppNotice("error",error.message || "Could not select files."); }
       return;
     }
     const files = Array.from(event.target.files || []);
@@ -3354,7 +3354,7 @@ export default function ProveItApp() {
   };
 
   const openCreateCaseModal = () => {
-    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
+    if (desktopReadOnly || desktopLive) { showAppNotice("warning", "New cases are not enabled in this desktop release."); return; }
     setEditingCase(null);
     setForm({ name: "", category: "general", customCategory: "", notes: "", description: "" });
     setShowCreate(true);
@@ -3374,7 +3374,7 @@ export default function ProveItApp() {
 
   const openRecordModal = (type, initialFormState = {}) => {
     if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
-    if (desktopPilot && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
+    if (desktopPilot && !(desktopLive?["incidents","evidence"]:["incidents", "evidence", "strategy"]).includes(type)) { showAppNotice("warning", desktopLive?"Only incident and evidence editing is enabled in this release.":"Only generated incident, evidence and strategy editing is enabled."); return; }
     const initialLinkedEvidenceIds = Array.isArray(initialFormState.linkedEvidenceIds) ? initialFormState.linkedEvidenceIds : [];
     setRecordType(type);
     setEditingRecord(null);
@@ -3401,7 +3401,7 @@ export default function ProveItApp() {
   };
 
   const openEditRecordModal = (type, item, options = {}) => {
-    if (desktopPilot && !desktopReadOnly && !["incidents", "evidence", "strategy"].includes(type)) { showAppNotice("warning", "Only generated incident, evidence and strategy editing is enabled."); return; }
+    if (desktopPilot && !desktopReadOnly && !(desktopLive?["incidents","evidence"]:["incidents", "evidence", "strategy"]).includes(type)) { showAppNotice("warning", desktopLive?"Only incident and evidence editing is enabled in this release.":"Only generated incident, evidence and strategy editing is enabled."); return; }
     const currentRecord = item?.id && Array.isArray(selectedCase?.[type])
       ? selectedCase[type].find((record) => record.id === item.id) || item
       : item;
@@ -3446,7 +3446,7 @@ export default function ProveItApp() {
 
 const handleRecordFiles = async (event) => {
   if (desktopPilot) {
-    if (!selectedCase || !["incidents","evidence","strategy"].includes(recordType)) return;
+    if (!selectedCase || desktopReadOnly || !(desktopLive?["incidents","evidence"]:["incidents","evidence","strategy"]).includes(recordType)) return;
     try {
       const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,
         recordType,recordId:editingRecord?.id || null});
@@ -3458,7 +3458,7 @@ const handleRecordFiles = async (event) => {
           availability:{...(prev.availability || EMPTY_RECORD_FORM.availability),digital:{hasDigital:true,files:attachments}},
         } : {})};
       });
-    } catch (error) { showAppNotice("error",error.message || "Could not select test files."); }
+    } catch (error) { showAppNotice("error",error.message || "Could not select files."); }
     return;
   }
   const files = Array.from(event.target.files || []);
@@ -3581,7 +3581,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const saveRecord = async (payload = recordForm) => {
-    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
+    if (desktopReadOnly || (desktopLive && !["incidents","evidence"].includes(recordType))) { showAppNotice("warning", "This record type is not editable in this desktop release."); return; }
     if (!selectedCase || !recordType || !payload.title.trim()) return;
     
     let updatedCase;
@@ -3599,16 +3599,19 @@ const handleRecordFiles = async (event) => {
       ? { ...currentEditingRecord, ...normalizedPayload }
       : normalizedPayload;
 
-    updatedCase = upsertRecordInCase(selectedCase, recordType, payloadForUpsert, currentEditingRecord);
-    const issueResult = normalizeCaseIssues(updatedCase, {
-      sequenceGroupMeta: getSequenceGroupMetaForCase(updatedCase.id, readSequenceGroupMetaStore()),
-    });
-    if (issueResult.conflicts.length) {
-      showAppNotice("error", `Issue validation failed: ${issueResult.conflicts.map((item) => item.code).join(", ")}`);
-      return;
+    let newImageIds = [];
+    if (!desktopLive) {
+      updatedCase = upsertRecordInCase(selectedCase, recordType, payloadForUpsert, currentEditingRecord);
+      const issueResult = normalizeCaseIssues(updatedCase, {
+        sequenceGroupMeta: getSequenceGroupMetaForCase(updatedCase.id, readSequenceGroupMetaStore()),
+      });
+      if (issueResult.conflicts.length) {
+        showAppNotice("error", `Issue validation failed: ${issueResult.conflicts.map((item) => item.code).join(", ")}`);
+        return;
+      }
+      updatedCase = issueResult.caseData;
+      newImageIds = getNewImageIdsForCaseUpdate(selectedCase, updatedCase);
     }
-    updatedCase = issueResult.caseData;
-    const newImageIds = getNewImageIdsForCaseUpdate(selectedCase, updatedCase);
 
     try {
       if (desktopPilot) {
@@ -4345,7 +4348,7 @@ const handleRecordFiles = async (event) => {
             type="button"
             title={sidebarCollapsed ? "New Case" : undefined}
             aria-label="New Case"
-            disabled={desktopReadOnly || (desktopPilot && (loadingCases || caseLoadError))}
+            disabled={desktopReadOnly || desktopLive || (desktopPilot && (loadingCases || caseLoadError))}
             onClick={() => { openCreateCaseModal(); setMobileSidebarOpen(false); }}
             className="proveit-sidebar-new-case"
           >
@@ -4366,7 +4369,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        {desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
+        {desktopLive ? <><strong>Encrypted workspace — incident and evidence editing.</strong> Create or edit incidents and evidence, and attach original files. Existing originals cannot be removed. Other editing, deletion, GPT imports and browser backups are not yet enabled. Close this window to lock or back up using the dashboard.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
       </section>}
       {appNotice ? (
         <div
@@ -5020,7 +5023,7 @@ const handleRecordFiles = async (event) => {
                   </span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[10px] text-neutral-400">{desktopReadOnly ? "Encrypted desktop • Read only • Offline" : desktopPilot ? "Encrypted desktop • Synthetic test • Offline" : "Secure • Browser Only • Offline First"}</p>
+              <p className="mt-1 text-[10px] text-neutral-400">{desktopLive ? "Encrypted desktop • Offline" : desktopReadOnly ? "Encrypted desktop • Read only • Offline" : desktopPilot ? "Encrypted desktop • Synthetic test • Offline" : "Secure • Browser Only • Offline First"}</p>
 
             </div>
           </div>

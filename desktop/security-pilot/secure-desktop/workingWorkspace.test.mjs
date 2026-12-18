@@ -20,9 +20,13 @@ async function setup(root,scale=false){
   for(const path of Object.values(paths))mkdirSync(path);
   const a=(id,imageId)=>({id,name:"Generated original",storage:{type:"indexeddb",imageId}});
   const cases=[
-    {id:"private-case-a",name:"PRIVATE GENERATED CASE A",revision:8,incidents:[{id:"inc",title:"PRIVATE INCIDENT"}],documents:[{id:"doc",title:"PRIVATE DOCUMENT",attachments:[a("a","image-a")]}],tasks:[{id:"task",title:"Generated missing",attachments:[a("b","absent")]}],legacyCustomField:{notes:"Retain exactly"}},
-    {id:"private-case-b",name:"PRIVATE GENERATED CASE B",revision:3,evidence:[{id:"evidence",title:"PRIVATE EVIDENCE",attachments:[a("c","image-b")]}]},
+    {id:"private-case-a",name:"PRIVATE GENERATED CASE A",revision:8,incidents:[{id:"inc",title:"PRIVATE INCIDENT",legacyRecordExtension:{retain:"original"},linkedEvidenceIds:[]}],documents:[{id:"doc",title:"PRIVATE DOCUMENT",attachments:[a("a","image-a")]}],tasks:[{id:"task",title:"Generated missing",attachments:[a("b","absent")]}],legacyCustomField:{notes:"Retain exactly"}},
+    {id:"private-case-b",name:"PRIVATE GENERATED CASE B",revision:3,privacyLock:{pin:"1234"},evidence:[{id:"evidence",title:"PRIVATE EVIDENCE",attachments:[a("c","image-b")]}]},
   ];
+  for(const item of cases){
+    item.createdAt=item.updatedAt="2026-01-15T09:00:00.000Z";
+    for(const type of ["incidents","evidence","documents","tasks"])for(const record of item[type]||[]){record.date="2026-01-15";record.createdAt=record.updatedAt=item.createdAt;}
+  }
   let payload;
   if(scale){
     const generated=Array.from({length:10},(_,i)=>({id:"generated-scale-case-"+i,name:"Generated scale case "+i,revision:i+1,documents:[],tasks:[]}));
@@ -215,4 +219,108 @@ test("actual-scale generated working copy: 10 cases, 81 originals, 157 available
     assert.equal(work.workingSummary(session).logicalSha256,edited.logicalSha256);
     assert.deepEqual(work.workingSummary(session).validation,edited.validation);
   }finally{work.closeWorkingCopy(session);rmSync(root,{recursive:true,force:true});}
+});
+
+test("live workspace: actual record form intents, byte-exact originals, reciprocal links, isolated legacy fields and backup recovery",{skip:!work},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-generated-"));
+  let ctl,session,remove;
+  try{
+    const f=await setup(root),source=f.created.backupPath,original=f.created.workspacePath;
+    const sourceBefore=fingerprint(source),originalBefore=fingerprint(original);
+    const {liveRecordInput}=await import("../../../src/platform/liveRecordFields.js");
+    const {installLiveHandlers,LIVE_PREFIX}=await import("./fullAppSecurity.mjs");
+    const {CASE_URL}=await import("./caseViewSecurity.mjs");
+    const file=join(root,"selected-original.txt"),bytes=Buffer.from("A locally selected generated original\r\n\x00\x01");writeFileSync(file,bytes);
+    let selected=[file],workingPath,backupPath;
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>source,chooseWorking:async()=>workingPath,chooseWorkingBackup:async()=>backupPath,
+      chooseLiveFiles:async()=>selected,chooseDestination:async purpose=>purpose==="working-workspace"?f.working:purpose==="working-backup"?f.workingBackup:f.recovery});
+    const made=await ctl.execute("createLiveWorkingPassword",password);
+    workingPath=made.working.workspacePath;assert.equal(made.working.liveWorkspace,true);
+    const opened=await ctl.execute("unlockWorkingPassword",password);
+    assert.equal(opened.working.summary.caseCount,2);assert.equal(opened.working.summary.initialCopyMatch,true);
+    await assert.rejects(ctl.execute("saveWorkingValidation"),/WORKING_LIVE_ONLY/);
+    const handlers=new Map(),frame={url:CASE_URL,parent:null},contents={mainFrame:frame,isDestroyed:()=>false};
+    const event={sender:contents,senderFrame:frame};
+    remove=installLiveHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,ctl);
+    const invoke=(action,...args)=>handlers.get(LIVE_PREFIX+action)(event,...args);
+    assert.equal(handlers.size,5);assert.equal((await handlers.get(LIVE_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
+    let snapshot=await invoke("snapshot");assert.equal(snapshot.liveWorkspace,true);assert.equal(snapshot.readOnly,false);
+    const initial=snapshot.cases.find(x=>x.id==="private-case-a"),other=snapshot.cases.find(x=>x.id==="private-case-b");
+    const incidentContext={caseId:initial.id,baseRevision:initial.revision,recordType:"incidents",recordId:"inc"};
+    assert.equal((await invoke("stage",{caseId:other.id,baseRevision:other.revision,recordType:"incidents",recordId:null})).code,"LIVE_PIN");
+    const row=initial.incidents[0];
+    const request={...incidentContext,input:liveRecordInput("incidents",{...row,title:"Updated incident title"})};
+    assert.equal((await invoke("record",{...request,baseRevision:1})).code,"LIVE_STALE");
+    assert.equal((await invoke("record",{...request,input:{...request.input,caseData:{}}})).code,"LIVE_REQUEST");
+    assert.equal((await invoke("record",{...request,input:{...request.input,linkedEvidenceIds:["not-a-record"]}})).code,"LIVE_LINK");
+    const edited=await invoke("record",request);assert.equal(edited.error,undefined,JSON.stringify(edited));assert.equal(edited.case.revision,9);
+    assert.equal(edited.case.incidents[0].title,"Updated incident title");
+    const evContext={caseId:initial.id,baseRevision:9,recordType:"evidence",recordId:null};
+    const staged=await invoke("stage",evContext);assert.equal(staged.error,undefined,JSON.stringify(staged));assert.equal(staged.attachments.length,1);
+    const attachment=staged.attachments[0];
+    const evidenceRequest={...evContext,input:liveRecordInput("evidence",{title:"Original received by email",date:"2026-12-10",description:"Generated fixture",notes:"",attachments:[attachment],linkedIncidentIds:["inc"],availability:{physical:{hasOriginal:false,location:"",notes:""}}})};
+    assert.equal((await invoke("record",{...evidenceRequest,input:{...evidenceRequest.input,attachments:[{...attachment,name:"forged"}]}})).code,"LIVE_ATTACHMENTS");
+    const saved=await invoke("record",evidenceRequest);assert.equal(saved.error,undefined,JSON.stringify(saved));
+    assert.equal(saved.case.revision,10);const evidence=saved.case.evidence.find(x=>x.id===saved.recordId);
+    assert.deepEqual(evidence.linkedIncidentIds,["inc"]);assert.deepEqual(saved.case.incidents[0].linkedEvidenceIds,[evidence.id]);
+    assert.deepEqual(evidence.attachments,[attachment]);
+    const preview=await invoke("original",attachment.storage.imageId);
+    assert.equal(preview.image.sha256,createHash("sha256").update(bytes).digest("hex"));
+    assert.deepEqual(Buffer.from(preview.image.dataUrl.split(",")[1],"base64"),bytes);
+    // Staged file discarded, and original removal forbidden.
+    const editContext={...evContext,recordId:saved.recordId,baseRevision:10};
+    await invoke("stage",editContext);await invoke("discard");
+    assert.equal((await invoke("record",{...editContext,input:liveRecordInput("evidence",{...evidence,attachments:[]})})).code,"LIVE_ATTACHMENTS");
+    const note=await invoke("record",{...editContext,input:liveRecordInput("evidence",{...evidence,notes:"Reviewed evidence",locations:[{type:"physical",label:"Original",reference:"Box A",coverage:"",notes:"",physicalState:"original"}],attachments:evidence.attachments})});
+    assert.equal(note.error,undefined,JSON.stringify(note));assert.equal(note.case.revision,11);
+    snapshot=await invoke("snapshot");assert.deepEqual(snapshot.cases.find(x=>x.id===other.id),other);
+    const backed=await ctl.execute("checkpointWorkingPassword",password);
+    backupPath=backed.working.backupPath;const summary=backed.working.summary;
+    assert.equal(summary.caseCount,2);assert.equal(summary.originalCount,3);assert.equal(summary.missingReferences,1);assert.equal(summary.liveWorkspace,true);assert.equal(summary.validation,null);
+    assert.equal(summary.backup.current,true);assert.equal(summary.workspaceRevision,4);
+    await ctl.close();ctl=undefined;remove();remove=undefined;
+    session=await work.openWorkingCopy(workingPath,{password});
+    const raw=session.snapshot.cases.find(x=>x.id===initial.id);
+    assert.deepEqual(raw.legacyCustomField,{notes:"Retain exactly"});assert.deepEqual(raw.incidents[0].legacyRecordExtension,{retain:"original"});assert.equal(raw.documents[0].title,"PRIVATE DOCUMENT");assert.equal(raw.tasks[0].title,"Generated missing");
+    assert.equal(raw.evidence[0].notes,"Reviewed evidence");assert.equal(raw.evidence[0].locations[0].reference,"Box A");assert.equal(work.workingSummary(session).logicalSha256,summary.logicalSha256);
+    work.closeWorkingCopy(session);session=undefined;
+    assert.deepEqual(fingerprint(source),sourceBefore);assert.deepEqual(fingerprint(original),originalBefore);
+    renameSync(workingPath,workingPath+"-offline");renameSync(original,original+"-offline");
+    const recovered=await work.createWorkingCopy({selected:backupPath,destination:f.recovery,credentials:{recoveryIdentity:f.identity},kind:"working"});
+    session=await work.openWorkingCopy(recovered.paths.root,{recoveryIdentity:f.identity});
+    assert.equal(work.workingSummary(session).liveWorkspace,true);assert.equal(work.workingSummary(session).logicalSha256,summary.logicalSha256);
+  }finally{remove?.();await ctl?.close();work.closeWorkingCopy(session);rmSync(root,{recursive:true,force:true});}
+});
+
+test("actual-scale live editing and independent recovery on 10 cases and 81 originals",{skip:!work||process.env.PROVEIT_LIVE_SCALE!=="1"},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-scale-"));
+  let ctl;
+  try{
+    const f=await setup(root,true);
+    const from=f.created.backupPath,sourceBefore=fingerprint(from);
+    const file=join(root,"generated-original.pdf"),content=Buffer.from("%PDF-1.4\nGenerated fixture bytes, not a document to execute.\n");writeFileSync(file,content);
+    let backupPath,path;
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>from,chooseWorkingBackup:async()=>backupPath,chooseLiveFiles:async()=>[file],chooseDestination:async purpose=>purpose==="working-workspace"?f.working:purpose==="working-backup"?f.workingBackup:f.recovery});
+    path=(await ctl.execute("createLiveWorkingPassword",password)).working.workspacePath;
+    let summary=(await ctl.execute("unlockWorkingPassword",password)).working.summary;
+    assert.equal(summary.caseCount,10);assert.equal(summary.originalCount,81);assert.equal(summary.missingReferences,1);assert.equal(summary.initialCopyMatch,true);
+    const snapshot=await ctl.workingView("snapshot"),item=snapshot.cases[0];
+    const context={caseId:item.id,baseRevision:item.revision,recordType:"incidents",recordId:null};
+    const created=await ctl.workingView("record",{...context,input:{title:"Generated actual-scale incident",date:"2026-12-10",attachments:[],description:"Validation only"}});
+    const ev={...context,baseRevision:created.case.revision,recordType:"evidence"};
+    const {attachments}=await ctl.workingView("stage",ev);
+    const saved=await ctl.workingView("record",{...ev,input:{title:"Generated actual-scale PDF evidence",date:"2026-12-10",attachments,linkedIncidentIds:[created.recordId]}});
+    assert.equal(saved.case.revision,item.revision+2);
+    const read=await ctl.workingView("original",attachments[0].storage.imageId);
+    assert.equal(read.image.sha256,createHash("sha256").update(content).digest("hex"));assert.equal(read.image.previewAvailable,false);
+    const result=await ctl.execute("checkpointWorkingPassword",password);summary=result.working.summary;backupPath=result.working.backupPath;
+    assert.equal(summary.caseCount,10);assert.equal(summary.originalCount,82);assert.equal(summary.missingReferences,1);assert.equal(summary.workspaceRevision,3);
+    const digest=summary.logicalSha256;await ctl.close();ctl=undefined;
+    assert.deepEqual(fingerprint(from),sourceBefore);
+    renameSync(path,path+"-offline");renameSync(f.created.workspacePath,f.created.workspacePath+"-offline");
+    ctl=controllerModule.createSecureDesktopController({chooseWorkingBackup:async()=>backupPath,chooseDestination:async()=>f.recovery});
+    await ctl.execute("recoverWorkingRecovery",f.identity);
+    const recovered=(await ctl.execute("unlockWorkingRecovery",f.identity)).working.summary;
+    assert.equal(recovered.liveWorkspace,true);assert.equal(recovered.logicalSha256,digest);assert.equal(recovered.originalCount,82);
+  }finally{await ctl?.close();rmSync(root,{recursive:true,force:true});}
 });

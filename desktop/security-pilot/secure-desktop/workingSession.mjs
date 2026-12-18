@@ -1,24 +1,27 @@
 // Fixed 10A dashboard operations for a real working copy. A later renderer
 // can use different narrowly validated record commands; no generic save IPC.
-import { createWorkingCopy,workingPaths,openWorkingCopy,closeWorkingCopy,saveWorkingValidation,checkpointWorkingCopy,workingSummary,workingReadView,workingErrors } from "./workingWorkspace.mjs";
+import { createWorkingCopy,workingPaths,openWorkingCopy,closeWorkingCopy,saveWorkingValidation,checkpointWorkingCopy,workingSummary,workingReadView,workingErrors,isLiveWorking } from "./workingWorkspace.mjs";
+import { createLiveDraft } from "./liveAttachments.mjs";
+import { executeLiveRecord } from "./liveRecords.mjs";
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 export const WORKING_ACTIONS=Object.freeze({
-  chooseWorking:0,createWorkingPassword:1,createWorkingRecovery:1,recoverWorkingPassword:1,recoverWorkingRecovery:1,
+  chooseWorking:0,createWorkingPassword:1,createWorkingRecovery:1,createLiveWorkingPassword:1,createLiveWorkingRecovery:1,recoverWorkingPassword:1,recoverWorkingRecovery:1,
   unlockWorkingPassword:1,unlockWorkingRecovery:1,lockWorking:0,closeWorking:0,saveWorkingValidation:0,editWorkingValidation:0,
   checkpointWorkingPassword:1,checkpointWorkingRecovery:1,copyWorkingResult:0,
 });
-export const isWorkingRecovery=action=>["createWorkingRecovery","recoverWorkingRecovery","unlockWorkingRecovery","checkpointWorkingRecovery"].includes(action);
-export function createWorkingSession({chooseWorking=async()=>null,chooseCandidateBackup=async()=>null,chooseWorkingBackup=async()=>null,chooseDestination=async()=>null,copyToClipboard=()=>{}}={}){
+export const isWorkingRecovery=action=>["createWorkingRecovery","createLiveWorkingRecovery","recoverWorkingRecovery","unlockWorkingRecovery","checkpointWorkingRecovery"].includes(action);
+export function createWorkingSession({chooseWorking=async()=>null,chooseCandidateBackup=async()=>null,chooseWorkingBackup=async()=>null,chooseDestination=async()=>null,copyToClipboard=()=>{},chooseLiveFiles=async()=>[]}={}){
   let paths,session,placement,backup,failed=0,blockedUntil=0;
+  const draft=createLiveDraft(chooseLiveFiles);
   const requireState=(condition,code)=>{if(!condition)fail(code);};
   function status(){
     if(!paths)return {state:"none"};
-    const base={state:session?"unlocked":"locked",workspacePath:paths.root};
+    const base={state:session?"unlocked":"locked",workspacePath:paths.root,liveWorkspace:isLiveWorking(paths)};
     if(!session)return base;
     return {...base,summary:workingSummary(session,placement,backup),backupPath:backup?.path||null};
   }
-  function lock(){if(session){closeWorkingCopy(session);session=undefined;}}
-  async function create(credentials,kind){
+  function lock(){draft.clear();if(session){closeWorkingCopy(session);session=undefined;}}
+  async function create(credentials,kind,purpose="validation"){
     requireState(!paths&&!session,"WORKING_CLOSE_FIRST");
     requireState(Date.now()>=blockedUntil,"TRY_LATER");
     const selected=await (kind==="migration"?chooseCandidateBackup():chooseWorkingBackup());
@@ -26,9 +29,9 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
     const destination=await chooseDestination(kind==="migration"?"working-workspace":"working-recovery");
     if(!destination)return "No destination selected.";
     try{
-      const copied=await createWorkingCopy({selected,destination,credentials,kind});
+      const copied=await createWorkingCopy({selected,destination,credentials,kind,purpose});
       paths=copied.paths;placement=copied.placement;backup=undefined;failed=0;blockedUntil=0;
-      return "New encrypted working copy verified. Unlock it to begin validation.";
+      return isLiveWorking(paths)?"New encrypted case workspace verified. Unlock it to work on your cases.":"New encrypted validation copy verified. Unlock it to continue.";
     }catch(error){throttle(error);throw error;}
   }
   function throttle(error){
@@ -42,6 +45,7 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
   }
   async function validate(edit){
     requireState(session,"WORKING_LOCKED");
+    requireState(!isLiveWorking(paths),"WORKING_LIVE_ONLY");
     try{await saveWorkingValidation(session,edit);return edit?"Generated validation incident edited and verified.":"Generated validation case and original committed and verified.";}
     catch{lock();fail("WORKING_VALIDATION");}
   }
@@ -63,6 +67,8 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
     },
     createWorkingPassword:password=>create({password},"migration"),
     createWorkingRecovery:recoveryIdentity=>create({recoveryIdentity},"migration"),
+    createLiveWorkingPassword:password=>create({password},"migration","live"),
+    createLiveWorkingRecovery:recoveryIdentity=>create({recoveryIdentity},"migration","live"),
     recoverWorkingPassword:password=>create({password},"working"),
     recoverWorkingRecovery:recoveryIdentity=>create({recoveryIdentity},"working"),
     unlockWorkingPassword:password=>unlock({password}),
@@ -75,5 +81,11 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
   };
   return Object.freeze({status,async execute(action,...args){if(!Object.hasOwn(WORKING_ACTIONS,action)||args.length!==WORKING_ACTIONS[action])fail("INVALID_REQUEST");
     try{return await handlers[action](...args);}catch(error){fail(Object.hasOwn(workingErrors,error?.code)||error?.code==="TRY_LATER"?error.code:"WORKING_VERIFY");}
-  },view:(...args)=>{requireState(session,"WORKING_LOCKED");return workingReadView(session,...args);},close(){lock();paths=undefined;placement=undefined;backup=undefined;}});
+  },view:async(action,...args)=>{
+    requireState(session,"WORKING_LOCKED");
+    if(["snapshot","original"].includes(action))return workingReadView(session,action,...args);
+    requireState(isLiveWorking(paths),"INVALID_REQUEST");
+    try{return await executeLiveRecord(session,draft,action,...args);}
+    catch(error){if(error.code==="LIVE_UNCERTAIN")lock();throw error;}
+  },close(){lock();paths=undefined;placement=undefined;backup=undefined;}});
 }

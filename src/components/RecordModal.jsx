@@ -1,4 +1,4 @@
-import { desktopPilot } from "../platform/runtime.js";
+import { desktopPilot, desktopLive, desktopReadOnly } from "../platform/runtime.js";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { EVIDENCE_ROLES, EVIDENCE_TYPES, INCIDENT_LINK_TYPES } from "../domain/caseDomain.js";
 import { prepareRecordFormForSave, suggestEvidenceMetadataForForm } from "../domain/recordFormDomain.js";
@@ -900,8 +900,8 @@ export default function RecordModal({
             <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-600">Attachment / Upload</label>
               {desktopPilot ? <div className="rounded-2xl border border-dashed border-neutral-300 p-4 text-sm">
-                <button type="button" onClick={handleRecordFiles} className="proveit-record-secondary-action">Select generated test files</button>
-                <p className="mt-2 text-xs text-neutral-500">Choose only the supplied samples. Files are committed together with this record when you save; cancel to discard unsaved files.</p>
+                <button type="button" disabled={desktopReadOnly} onClick={handleRecordFiles} className="proveit-record-secondary-action">{desktopLive?"Select original files":"Select generated test files"}</button>
+                <p className="mt-2 text-xs text-neutral-500">{desktopLive?"Files are stored intact in the encrypted workspace when you save. Cancel discards unsaved files.":"Choose only the supplied samples. Files are committed together with this record when you save; cancel to discard unsaved files."}</p>
               </div> : <label className="block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                 Upload files that support this evidence item: images, PDFs, emails, or documents.
                 <input
@@ -1762,8 +1762,8 @@ export default function RecordModal({
             {recordType !== "evidence" && (
               <>
                 {desktopPilot ? <div className="mb-3 rounded-2xl border border-dashed border-neutral-300 p-4 text-sm">
-                  <button type="button" onClick={handleRecordFiles} className="proveit-record-secondary-action">Select generated test files</button>
-                  <p className="mt-2 text-xs text-neutral-500">Choose supplied samples. Save commits files and the record together; cancel to discard unsaved files.</p>
+                  <button type="button" disabled={desktopReadOnly} onClick={handleRecordFiles} className="proveit-record-secondary-action">{desktopLive?"Select original files":"Select generated test files"}</button>
+                  <p className="mt-2 text-xs text-neutral-500">{desktopLive?"Save commits the original files and record together; cancel discards unsaved files.":"Choose supplied samples. Save commits files and the record together; cancel to discard unsaved files."}</p>
                 </div> : <label className="mb-3 block cursor-pointer rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                   Upload attachments (images, PDFs, documents)
                   <input

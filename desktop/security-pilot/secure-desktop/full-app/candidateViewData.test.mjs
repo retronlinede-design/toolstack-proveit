@@ -63,3 +63,22 @@ test("an independently imported renderer runtime recognizes the trusted candidat
     assert.equal(calls,1);
   } finally {globalThis.proveitFullApp=old;}
 });
+
+test("live renderer mode requires explicit trusted preload and sends only bounded record fields",async()=>{
+  const old=globalThis.proveitFullApp;
+  const snapshot={...fixture(),readOnly:false,liveWorkspace:true};
+  let written;
+  globalThis.proveitFullApp={liveWorkspace:true,snapshot:async()=>freeze(snapshot),record:async request=>{written=request;return {case:{id:"test-case-0",revision:2}};}};
+  try{
+    const live=await import("./runtime.js?live-renderer-runtime");
+    assert.equal(live.desktopLive,true);assert.equal(live.desktopReadOnly,false);
+    live.initializeDesktopSnapshot(snapshot);
+    assert.equal((await live.readPilotWorkspace()).cases.length,10);
+    await assert.rejects(live.savePilotManagement("case",{}),/not enabled/);
+    await live.savePilotManagement("navigation",{});
+    const result=await live.savePilotRecord({caseId:"test-case-0",baseRevision:1,recordType:"incidents",recordId:null,input:{title:"Actual title",attachments:[],dataUrl:"not allowed",id:"not authoritative",legacy:"not forwarded"}});
+    assert.equal(result.revision,2);assert.deepEqual(written.input,{title:"Actual title",attachments:[]});
+    await assert.rejects(live.savePilotRecord({recordType:"strategy",input:{}}),/Only incident and evidence/);
+    assert.throws(()=>live.initializeDesktopSnapshot({...snapshot,liveWorkspace:false}),/Live workspace/);
+  }finally{globalThis.proveitFullApp=old;}
+});

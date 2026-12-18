@@ -43,10 +43,10 @@ function checkpointCandidates(paths) {
     .map(x => ({ path: join(paths.checkpointDirectory, x.name), mtime: lstatSync(join(paths.checkpointDirectory, x.name)).mtimeMs }))
     .sort((a,b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
 }
-export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, confirmMigration = async () => false, chooseCandidate = async () => null, chooseCandidateBackup = async () => null, chooseWorking = async () => null, chooseWorkingBackup = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [] } = {}) {
+export function createSecureDesktopController({ chooseDirectory = async () => null, chooseDestination = async () => null, chooseGeneration = async () => null, chooseBrowserBackup = async () => null, confirmMigration = async () => false, chooseCandidate = async () => null, chooseCandidateBackup = async () => null, chooseWorking = async () => null, chooseWorkingBackup = async () => null, copyToClipboard = () => {}, chooseTestFiles = async () => [], chooseLiveFiles = async () => [] } = {}) {
   const draft = createAttachmentDraft(chooseTestFiles);
   const candidate=createCandidateReader({chooseCandidate,chooseCandidateBackup,chooseDestination});
-  const working=createWorkingSession({chooseWorking,chooseCandidateBackup,chooseWorkingBackup,chooseDestination,copyToClipboard});
+  const working=createWorkingSession({chooseWorking,chooseCandidateBackup,chooseWorkingBackup,chooseDestination,copyToClipboard,chooseLiveFiles});
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
   let failedAttempts = 0, blockedUntil = 0, placementVerification = null, migrationCheck = null, migrationSourcePath = null, migrationPlan = null, migrationResult = null;
   let replacementPlan=null,replacementResult=null;

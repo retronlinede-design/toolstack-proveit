@@ -8,7 +8,7 @@ const root = createRoot(document.getElementById("root"));
 async function start() {
   try {
     const result = await invoke("snapshot");
-    if (result.syntheticOnly !== true && !(result.syntheticOnly===false && result.readOnly===true)) throw new Error("Expected verified workspace.");
+    if (result.syntheticOnly !== true && !(result.syntheticOnly===false && (result.readOnly===true || (result.readOnly===false && result.liveWorkspace===true && globalThis.proveitFullApp?.liveWorkspace===true)))) throw new Error("Expected verified workspace.");
     initializeDesktopSnapshot(result);
     root.render(<App />);
   } catch (error) {

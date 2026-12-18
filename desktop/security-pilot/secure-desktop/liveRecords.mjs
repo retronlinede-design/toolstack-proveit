@@ -1,0 +1,179 @@
+// Real-record write boundary. A record form is an intent, not a replacement
+// case. Only changed supported fields, new originals and explicit reciprocal
+// links are written; native raw legacy/unknown fields remain intact.
+import { randomUUID,createHash } from "node:crypto";
+import { isDeepStrictEqual as equal } from "node:util";
+import { normalizeStoredCase } from "../../../src/domain/caseNormalization.js";
+import { normalizeRecord } from "../../../src/domain/caseDomain.js";
+import { liveRecordFields } from "../../../src/platform/liveRecordFields.js";
+import { collectEmbeddedCaseImageIds,buildAttachmentInventory } from "../../../src/storage/attachmentInventory.js";
+import { describe } from "./migrationCandidate.mjs";
+
+const fail=code=>{throw Object.assign(new Error(code),{code});};
+const plain=v=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.getPrototypeOf(v)===Object.prototype;
+const exact=(v,keys)=>plain(v)&&Object.keys(v).sort().join(",")===[...keys].sort().join(",");
+const id=v=>typeof v==="string"&&v.length>0&&v.length<=512&&!/[\x00-\x1f]/.test(v);
+const list=v=>Array.isArray(v)?v:[];
+const texts=new Set(["title","date","description","notes","status","sequenceGroup","sequenceGroupId","evidenceStatus","importance","relevance","reviewNotes","evidenceRole","evidenceType","functionSummary","sourceType","capturedAt"]);
+const links=new Set(["linkedRecordIds","linkedPartyIds","linkedIncidentIds","linkedEvidenceIds","usedIn"]);
+const safeString=(v,max=64000)=>typeof v==="string"&&v.length<=max&&!/^data:[^,]*;base64,/i.test(v);
+const linkList=v=>Array.isArray(v)&&v.length<=1000&&v.every(id)&&new Set(v).size===v.length;
+const validDate=v=>v===""||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
+const fingerprint=v=>createHash("sha256").update(v).digest("hex");
+function attachments(raw){
+  const result=[];
+  // The reader can show both historic attachment aliases; never replace one
+  // with the other in the native write. Identical descriptors appear once.
+  for(const a of [...list(raw?.attachments),...list(raw?.availability?.digital?.files)]){
+    if(!a||typeof a!=="object")continue;
+    if(!result.some(x=>equal(a,x)))result.push(a);
+  }
+  return result;
+}
+export function liveCaseView(raw,workspace){
+  const view=normalizeStoredCase(structuredClone(raw),{sequenceGroupMeta:workspace.sequenceGroupMeta?.[raw.id]||{}});
+  for(const type of ["incidents","evidence"]){
+    for(const row of view[type]){
+      const stored=list(raw[type]).find(x=>x.id===row.id);
+      if(!stored)continue;
+      row.attachments=attachments(stored);
+      if(type==="evidence")row.availability.digital={...row.availability.digital,files:row.attachments,hasDigital:row.attachments.length>0||row.availability.digital.hasDigital};
+    }
+  }
+  return view;
+}
+export function validateLiveArgs(action,args){
+  if(!["snapshot","original","stage","record","discard"].includes(action)||args.length!==(["original","stage","record"].includes(action)?1:0))fail("LIVE_REQUEST");
+  if(action==="original"&&!id(args[0]))fail("LIVE_REQUEST");
+  if(action!=="stage"&&action!=="record")return;
+  const p=args[0],keys=["caseId","recordType","recordId","baseRevision",...(action==="record"?["input"]:[])];
+  if(!exact(p,keys)||!id(p.caseId)||!(p.recordId===null||id(p.recordId))||
+     !Number.isSafeInteger(p.baseRevision)||p.baseRevision<1||!Object.hasOwn(liveRecordFields,p.recordType))fail("LIVE_REQUEST");
+  if(action!=="record")return;
+  const input=p.input;
+  if(!plain(input)||Object.keys(input).some(k=>!liveRecordFields[p.recordType].includes(k))||
+     !safeString(input.title,512)||!input.title.trim()||!Array.isArray(input.attachments)||input.attachments.length>1500||
+     JSON.stringify(input).length>2*1024*1024)fail("LIVE_REQUEST");
+  for(const [k,v] of Object.entries(input)){
+    if(texts.has(k)&&!safeString(v))fail("LIVE_REQUEST");
+    if(links.has(k)&&!linkList(v))fail("LIVE_REQUEST");
+    if(k==="isMilestone"&&typeof v!=="boolean")fail("LIVE_REQUEST");
+    if(k==="date"||k==="capturedAt"){if(!validDate(v))fail("LIVE_REQUEST");}
+    if(k==="linkedIncidentRefs"&&(!Array.isArray(v)||v.length>1000||v.some(x=>!exact(x,["incidentId","type"])||!id(x.incidentId)||!["CAUSES","RELATED_TO"].includes(x.type))))fail("LIVE_REQUEST");
+    if(k==="locations"&&(!Array.isArray(v)||v.length>100||v.some(x=>!plain(x)||!["physical","external_digital"].includes(x.type)||Object.keys(x).some(key=>!["type","label","reference","coverage","notes","physicalState"].includes(key))||Object.values(x).some(value=>!safeString(value,16000))||(Object.hasOwn(x,"physicalState")&&!["","original","copy"].includes(x.physicalState)))))fail("LIVE_REQUEST");
+    if(k==="physical"&&(!exact(v,["hasOriginal","location","notes"])||typeof v.hasOriginal!=="boolean"||!safeString(v.location,4096)||!safeString(v.notes)))fail("LIVE_REQUEST");
+  }
+}
+function contextFor(session,p){
+  const raw=session.snapshot.cases.find(x=>x.id===p.caseId);
+  if(!raw||raw.revision!==p.baseRevision)fail("LIVE_STALE");
+  // Existing PINs are a separate UI privacy feature. Until native per-case
+  // authentication is wired, refuse mutations on any case with that lock.
+  if(raw.privacyLock?.pin)fail("LIVE_PIN");
+  const existing=p.recordId===null?null:list(raw[p.recordType]).find(x=>x.id===p.recordId);
+  if(p.recordId!==null&&!existing)fail("LIVE_REQUEST");
+  const view=existing?liveCaseView(raw,session.snapshot.workspace)[p.recordType].find(x=>x.id===existing.id):null;
+  if(existing&&!view)fail("LIVE_REQUEST");
+  return {raw,existing,view};
+}
+const ids=(raw,type)=>list(raw[type]).map(x=>x.id);
+function validateLinks(raw,view,input,type,recordId){
+  const sets={linkedRecordIds:new Set(["incidents","evidence","documents","ledger","strategy","watchItems"].flatMap(t=>ids(raw,t))),
+    linkedPartyIds:new Set(ids(raw,"parties")),linkedIncidentIds:new Set(ids(raw,"incidents")),linkedEvidenceIds:new Set(ids(raw,"evidence"))};
+  for(const [key,allowed] of Object.entries(sets)){
+    for(const value of list(input[key]))if(!list(view?.[key]).includes(value)&&(!allowed.has(value)||value===recordId))fail("LIVE_LINK");
+  }
+  if(type==="incidents")for(const ref of list(input.linkedIncidentRefs)){
+    if(!list(view?.linkedIncidentRefs).some(x=>equal(x,ref))&&(!sets.linkedIncidentIds.has(ref.incidentId)||ref.incidentId===recordId))fail("LIVE_LINK");
+  }
+}
+const missingKeys=inventory=>inventory.missingReferences.map(r=>JSON.stringify([r.caseId,r.recordType,r.recordId,r.attachmentId,r.imageId,r.location])).sort();
+const referenced=x=>[...collectEmbeddedCaseImageIds(x)].sort();
+function setReciprocal(raw,next,view,record,type,now){
+  // Only link membership that this form explicitly changes; do not repair
+  // historical discrepancies elsewhere during an ordinary edit.
+  const forward=type==="incidents"?"linkedEvidenceIds":"linkedIncidentIds";
+  const reverse=type==="incidents"?"linkedIncidentIds":"linkedEvidenceIds";
+  const opposite=type==="incidents"?"evidence":"incidents";
+  const prior=new Set(list(view?.[forward])),after=new Set(list(record[forward]));
+  const changed=new Set([...prior,...after].filter(x=>prior.has(x)!==after.has(x)));
+  if(!changed.size)return;
+  next[opposite]=list(raw[opposite]).map(row=>{
+    if(!changed.has(row.id))return row;
+    const old=list(row[reverse]);
+    const links=after.has(row.id)?[...new Set([...old,record.id])]:old.filter(x=>x!==record.id);
+    return equal(old,links)?row:{...row,[reverse]:links,updatedAt:now};
+  });
+}
+export async function executeLiveRecord(session,draft,action,p){
+  if(session?.paths?.marker?.purpose!=="live")fail("LIVE_REQUEST");
+  validateLiveArgs(action,action==="discard"?[]:[p]);
+  if(action==="discard"){draft.clear();return {discarded:true};}
+  const {raw,existing,view}=contextFor(session,p),type=p.recordType;
+  if(action==="stage")return {attachments:await draft.stage(p)};
+  if(action!=="record")fail("LIVE_REQUEST");
+  const input=p.input,added=draft.reconcile(p,attachments(existing),input.attachments);
+  const targetId=existing?.id||randomUUID(),now=new Date().toISOString();
+  validateLinks(raw,view,input,type,targetId);
+  // Group/issue membership is a distinct workflow, not an ordinary record edit.
+  for(const key of ["sequenceGroup","sequenceGroupId"]){
+    if(Object.hasOwn(input,key)&&(input[key]||"")!==(view?.[key]||""))fail("LIVE_GROUP");
+  }
+  const fields={...input};
+  if(!view||fields.title!==view.title)fields.title=fields.title.trim();
+  delete fields.attachments;delete fields.physical;
+  delete fields.sequenceGroup;delete fields.sequenceGroupId;
+  // Normalize only the selected record, and patch changed canonical fields
+  // back onto the lossless raw record. New records get canonical defaults.
+  const nextNormalized=normalizeRecord({...view,...fields,id:targetId,
+    ...(input.date&&(!view||(input.date!==view.date&&(!view.eventDate||view.eventDate===view.date)))?{eventDate:input.date}:{}),
+    createdAt:view?.createdAt||now,updatedAt:now,description:fields.description??view?.description??"",notes:fields.notes??view?.notes??"",
+    attachments:input.attachments,
+    ...(type==="evidence"?{availability:{physical:input.physical||view?.availability?.physical||{},digital:{hasDigital:input.attachments.length>0,files:input.attachments}}}:{}),
+  },type);
+  let record;
+  if(existing){
+    record={...existing};
+    for(const key of Object.keys(fields))if(!equal(view[key],fields[key])&&!equal(view[key],nextNormalized[key])&&Object.hasOwn(nextNormalized,key))record[key]=nextNormalized[key];
+    if(input.date&&input.date!==view.date&&(!view.eventDate||view.eventDate===view.date))record.eventDate=nextNormalized.eventDate;
+    if(type==="evidence"&&input.physical&&!equal(input.physical,view.availability?.physical)){
+      record.availability={...existing.availability,physical:{...existing.availability?.physical,...input.physical}};
+    }
+    if(added.length){
+      const nextFiles=added.map(x=>x.attachment);
+      record.attachments=[...list(existing.attachments),...nextFiles];
+      if(type==="evidence")record.availability={...record.availability,digital:{...existing.availability?.digital,hasDigital:true,files:[...list(existing.availability?.digital?.files),...nextFiles]}};
+    }
+    if(equal(record,existing)){draft.clear();return {case:liveCaseView(raw,session.snapshot.workspace),recordId:targetId};}
+    record.updatedAt=now;record.edited=true;
+  }else{
+    record={...nextNormalized,attachments:added.map(x=>x.attachment)};
+    if(type==="evidence")record.availability.digital={hasDigital:record.attachments.length>0,files:record.attachments};
+  }
+  const next={...raw,[type]:existing?list(raw[type]).map(x=>x.id===targetId?record:x):[record,...list(raw[type])],updatedAt:now};
+  setReciprocal(raw,next,view,nextNormalized,type,now);
+  const before=session.snapshot;
+  const cases=before.cases.map(x=>x.id===raw.id?next:x),images=added.map(x=>({...x.original,evidenceId:targetId}));
+  const imageIds=[...before.images.map(([id])=>id),...images.map(x=>x.id)];
+  if(!equal(referenced(next),[...new Set([...referenced(raw),...images.map(x=>x.id)])].sort()))fail("LIVE_ATTACHMENTS");
+  const inventory=buildAttachmentInventory({cases,quickCaptures:before.workspace.quickCaptures,imageIds});
+  if(!equal(missingKeys(inventory),before.missing))fail("LIVE_ATTACHMENTS");
+  // After invoking a write, an unexpected failure has uncertain commit status:
+  // caller locks the session. Reopen to reconcile, never blindly retry.
+  try{
+    await session.vault.commitWorkspace({cases:[next],images,expectedCases:[raw],workspace:before.workspace,expectedWorkspaceRevision:before.workspace.revision,commandId:randomUUID()});
+    const snapshot=await describe(session.vault),persisted=snapshot.cases.find(x=>x.id===raw.id);
+    if(!persisted||persisted.revision!==raw.revision+1||
+      !equal({...next,revision:persisted.revision},persisted)||
+      !equal(snapshot.cases.filter(x=>x.id!==raw.id),before.cases.filter(x=>x.id!==raw.id))||
+      !equal({...before.workspace,revision:before.workspace.revision+1},snapshot.workspace)||
+      !equal(before.missing,snapshot.missing)||
+      !equal(snapshot.images.filter(([id])=>!images.some(x=>x.id===id)),before.images)||
+      snapshot.images.length!==before.images.length+images.length)fail("LIVE_UNCERTAIN");
+    for(const x of added){
+      const saved=await session.vault.repository.getImageById(x.original.id);
+      if(saved?.dataUrl!==x.original.dataUrl||fingerprint(Buffer.from(saved.dataUrl.split(",")[1],"base64"))!==x.sha256)fail("LIVE_UNCERTAIN");
+    }
+    session.snapshot=snapshot;draft.clear();return {case:liveCaseView(persisted,snapshot.workspace),recordId:targetId};
+  }catch{fail("LIVE_UNCERTAIN");}
+}
