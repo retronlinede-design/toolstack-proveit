@@ -30,6 +30,35 @@
           <form id="candidateRecoverForm"><label for="candidateRecoverMethod">Recover using</label><select id="candidateRecoverMethod"><option value="password">Workspace passphrase</option><option value="recovery">Recovery key</option></select>
             <label id="candidateRecoverLabel" for="candidateRecoverCredential">Workspace passphrase</label><input id="candidateRecoverCredential" type="password" maxlength="160" autocomplete="off" required><button type="submit">Recover to new folder</button></form>
         </div>
+        <div id="replacementPanel">
+          <h2 class="reader-recovery-heading">Replace recovery key</h2>
+          <form id="replacementForm"><p>Use your working passphrase and verified encrypted migration backup to create a new workspace and backup with a new recovery key. Your original folders and passphrase stay unchanged.</p>
+            <label for="replacementPassword">Existing workspace passphrase</label><input id="replacementPassword" type="password" minlength="12" maxlength="160" autocomplete="off" required>
+            <button type="submit">Replace recovery key</button>
+          </form>
+          <div id="replacementKeyPanel" hidden>
+            <h2>New encrypted pair</h2><p>Label your saved recovery key with this workspace path:</p><p id="replacementPlannedWorkspace" class="path"></p><p>Separate backup:</p><p id="replacementPlannedBackup" class="path"></p>
+            <div id="replacementKeyDisplay" hidden><h2>Save the new recovery key</h2>
+              <p>This key belongs to the NEW workspace and backup only. Save it separately in your secure password manager or another safe place. Do not send it in chat.</p>
+              <textarea id="replacementKey" readonly rows="3" spellcheck="false" aria-label="New recovery key"></textarea>
+              <div class="row"><button id="replacementKeySaved" class="primary">I saved the key — verify it</button></div>
+            </div>
+            <form id="replacementConfirmForm" hidden>
+              <p>Paste the complete recovery key from your saved copy. ProveIt will verify it before creating the two new encrypted folders.</p>
+              <label for="replacementConfirmKey">New saved recovery key</label><input id="replacementConfirmKey" type="password" maxlength="160" autocomplete="off" spellcheck="false" required>
+              <button type="submit" class="primary">Verify key and create encrypted copies</button>
+            </form>
+            <div class="row"><button data-action="cancelRecoveryReplacement">Cancel replacement</button></div>
+          </div>
+          <div id="replacementComplete" hidden>
+            <h2>New encrypted workspace and backup verified</h2>
+            <p id="replacementSummary"></p>
+            <p>New workspace:</p><p id="replacementWorkspacePath" class="path"></p>
+            <p>New separate backup:</p><p id="replacementBackupPath" class="path"></p>
+            <p>Keep the original workspace, backups and keys. The old copies are unaffected. Editing is not yet enabled.</p>
+            <div class="row"><button data-action="openReplacementCandidate" class="primary">Open new workspace</button><button data-action="copyReplacementResult">Copy verification result</button><button data-action="dismissReplacementResult">Back to welcome</button></div>
+          </div>
+        </div>
       </article>
       <div id="otherWorkspaceOptions">
       <article class="card"><h2>Check browser backup for migration</h2><p>Select your latest full-app JSON backup. This checks it locally without importing cases, uploading data or changing the backup.</p>

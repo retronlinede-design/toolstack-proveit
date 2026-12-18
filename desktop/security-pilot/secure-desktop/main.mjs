@@ -87,7 +87,7 @@ async function start() {
       return result.canceled ? [] : result.filePaths;
     },
     chooseDestination: async purpose => {
-      const title=purpose==="migration-recovery"?"Choose a new permanent folder for the recovered encrypted candidate":purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
+      const title=purpose==="replacement-workspace"?"Choose parent folder for the NEW encrypted workspace":purpose==="replacement-backup"?"Choose a separate parent folder for the NEW encrypted backup":purpose==="migration-recovery"?"Choose a new permanent folder for the recovered encrypted candidate":purpose==="migration-workspace"?"Choose a permanent folder for the new encrypted migration candidate":purpose==="migration-backup"?"Choose a distinct folder for the encrypted migration backup":purpose==="backup"?"Choose a separate backup folder":purpose==="recovery"?"Choose a folder for the recovered test workspace":"Choose a permanent folder for the generated workspace";
       const result=await dialog.showOpenDialog(window,{title,defaultPath:app.getPath("documents"),properties:["openDirectory","createDirectory"],buttonLabel:"Select folder"});
       return result.canceled?null:result.filePaths[0];
     },

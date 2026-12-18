@@ -10,11 +10,19 @@ function message(text, error = false) {
   document.querySelector(".result").dataset.busy = String(busy);
 }
 function clearCredentials() {
-  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm", "candidateUnlockCredential", "candidateRecoverCredential"]) $(id).value = "";
+  for (const id of ["createPassword", "confirmPassword", "unlockCredential", "restoreCredential", "portableCredential", "migrationPassword", "migrationConfirm", "candidateUnlockCredential", "candidateRecoverCredential", "replacementPassword", "replacementConfirmKey"]) $(id).value = "";
 }
 function syncControls() {
   document.querySelectorAll("button,input,select").forEach(el => { el.disabled = busy; });
   document.querySelector('[data-action="copyMigrationCheck"]').disabled = busy || !model.migrationCheck;
+  if(model.replacementPrepared){
+    document.querySelectorAll("button,input,select").forEach(el=>{el.disabled=true;});
+    $("replacementKeySaved").disabled=busy||!$("replacementKey").value;
+    $("replacementConfirmKey").disabled=busy;
+    $("replacementConfirmForm").querySelector("button").disabled=busy;
+    document.querySelector('[data-action="cancelRecoveryReplacement"]').disabled=busy;
+    return;
+  }
   if(model.migrationPrepared){
     document.querySelectorAll("button,input,select").forEach(el=>{el.disabled=true;});
     $("migrationKeySaved").disabled=busy;
@@ -31,15 +39,30 @@ function syncControls() {
 }
 function render(result) {
   // Never retain the one-time recovery key in model; only the visible readonly field.
-  const { recoveryKey, migrationRecoveryKey, ...safeModel } = result;
+  const { recoveryKey, migrationRecoveryKey, replacementRecoveryKey, ...safeModel } = result;
   model = safeModel;
   const candidate=model.candidate||{state:"none"};
   $("candidatePanel").hidden=!!model.migrationPrepared;
-  $("otherWorkspaceOptions").hidden=candidate.state!=="none";
-  $("candidateChoose").hidden=candidate.state!=="none";
+  const replacing=!!model.replacementPrepared||!!model.replacementResult;
+  $("otherWorkspaceOptions").hidden=candidate.state!=="none"||replacing;
+  $("candidateChoose").hidden=candidate.state!=="none"||replacing;
   $("candidateLocked").hidden=candidate.state!=="locked";
   $("candidateUnlocked").hidden=candidate.state!=="unlocked";
-  $("candidateRestore").hidden=candidate.state!=="none";
+  $("candidateRestore").hidden=candidate.state!=="none"||replacing;
+  $("replacementPanel").hidden=candidate.state!=="none";
+  $("replacementForm").hidden=replacing;
+  $("replacementKeyPanel").hidden=!model.replacementPrepared;
+  $("replacementPlannedWorkspace").textContent=model.replacementTargets?.workspacePath||"";
+  $("replacementPlannedBackup").textContent=model.replacementTargets?.backupPath||"";
+  if(replacementRecoveryKey)$("replacementKey").value=replacementRecoveryKey;
+  if(!model.replacementPrepared){$("replacementKey").value="";$("replacementConfirmKey").value="";}
+  $("replacementKeyDisplay").hidden=!model.replacementPrepared||!$("replacementKey").value;
+  $("replacementConfirmForm").hidden=!model.replacementPrepared||!!$("replacementKey").value;
+  $("replacementComplete").hidden=!model.replacementResult;
+  $("replacementWorkspacePath").textContent=model.replacementResult?.workspacePath||"";
+  $("replacementBackupPath").textContent=model.replacementResult?.backupPath||"";
+  const replacement=model.replacementResult?.result;
+  $("replacementSummary").textContent=replacement?replacement.caseCount+" cases · "+replacement.originalCount+" verified originals · "+replacement.missingReferences+" known missing reference(s). Both credentials independently verified.":"";
   $("readerWorkspacePath").textContent=candidate.state==="locked"?candidate.workspacePath:"";
   $("readerOpenPath").textContent=candidate.state==="unlocked"?candidate.workspacePath:"";
   const summary=candidate.summary;
@@ -105,6 +128,8 @@ function unavailable() {
   $("migrationKey").value="";$("migrationKeySaved").checked=false;
   $("candidatePath").textContent="";$("candidateBackupPath").textContent="";
   $("readerWorkspacePath").textContent="";$("readerOpenPath").textContent="";$("readerSummary").textContent="";
+  $("replacementPlannedWorkspace").textContent="";$("replacementPlannedBackup").textContent="";
+  $("replacementKey").value="";$("replacementWorkspacePath").textContent="";$("replacementBackupPath").textContent="";$("replacementSummary").textContent="";
   $("recoveryKey").value = "";
   $("recoverySaved").checked = false;
   for (const name of ["workspaceName","workspacePlacement","backupPath","lockedName","caseCount","incidentCount","originalCount","revision","verified","missing","backupState","restoreState"]) $(name).textContent = "";
@@ -127,6 +152,15 @@ async function run(action, credential) {
       message(result.error, true);
     } else {
       render(result);
+      if(action==="openReplacementCandidate"){
+        $("candidateUnlockMethod").value="recovery";$("candidateUnlockLabel").textContent="Recovery key";
+        $("candidateUnlockCredential").value="";
+        window.scrollTo(0,0);
+      }else if(action==="prepareRecoveryReplacement"&&result.replacementPrepared){
+        $("replacementKeyPanel").scrollIntoView({block:"start"});
+      }else if(action==="finishRecoveryReplacement"&&result.replacementResult){
+        $("replacementComplete").scrollIntoView({block:"start"});
+      }
       if (result.state === "locked") clearCredentials();
     }
   } catch {
@@ -147,6 +181,25 @@ for(const [prefix,passwordAction,recoveryAction] of [["candidateUnlock","unlockC
     $(prefix+"Label").textContent=$(prefix+"Method").value==="recovery"?"Recovery key":"Workspace passphrase";
   });
 }
+$("replacementForm").addEventListener("submit",event=>{
+  event.preventDefault();
+  const pass=$("replacementPassword").value;
+  clearCredentials();run("prepareRecoveryReplacement",pass);
+});
+$("replacementKeySaved").addEventListener("click",()=>{
+  if(busy||!model.replacementPrepared||!$("replacementKey").value)return;
+  $("replacementKey").value="";
+  $("replacementKeyDisplay").hidden=true;
+  $("replacementConfirmForm").hidden=false;
+  $("replacementConfirmKey").focus();
+  syncControls();
+});
+$("replacementConfirmForm").addEventListener("submit",event=>{
+  event.preventDefault();
+  const identity=$("replacementConfirmKey").value;
+  $("replacementConfirmKey").value="";
+  run("finishRecoveryReplacement",identity);
+});
 $("migrationForm").addEventListener("submit",event=>{
   event.preventDefault();
   const pass=$("migrationPassword").value;
@@ -194,6 +247,7 @@ $("showCreate").addEventListener("click", () => {
 $("recoverySaved").addEventListener("change", syncControls);
 for (const button of document.querySelectorAll("[data-action]")) button.addEventListener("click", () => {
   if(button.dataset.action==="finishMigration")$("migrationKey").value="";
+  if(button.dataset.action==="cancelRecoveryReplacement"){$("replacementKey").value="";$("replacementConfirmKey").value="";}
   if (button.dataset.action === "acknowledge") $("recoveryKey").value = "";
   run(button.dataset.action);
 });

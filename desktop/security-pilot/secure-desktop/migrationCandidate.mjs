@@ -31,7 +31,7 @@ export function selectedParent(path) {
   }
   return parent;
 }
-function parents(workspace,backup) {
+export function parents(workspace,backup) {
   const w=selectedParent(workspace),b=selectedParent(backup);
   assert(!within(w,b)&&!within(b,w),"Choose separate nonnested workspace and backup folders.");
   return [w,b];

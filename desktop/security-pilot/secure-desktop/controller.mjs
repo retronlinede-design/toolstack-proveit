@@ -11,6 +11,7 @@ import { READY_FORMAT, openPaths, checkDirectory, selectDestination, recoverDura
 import { executeFullAction, validateFullArgs } from "./fullWorkspace.mjs";
 import { createCandidateReader } from "./candidateReader.mjs";
 import { prepareCandidateMigration, migrateCandidate } from "./migrationCandidate.mjs";
+import { prepareRecoveryReplacement, confirmReplacementKey, replaceRecoveryKey, replacementFailureMessages } from "./recoveryKeyReplacement.mjs";
 import { inspectMigrationFile } from "./migrationCheck.mjs";
 import { readGeneratedCases } from "./generatedWorkspace.mjs";
 import { createAttachmentDraft, verifyGeneratedOriginal } from "./generatedAttachments.mjs";
@@ -20,7 +21,7 @@ const MAX_INCIDENTS = 20;
 export const ACTIONS = Object.freeze({ status: 0, create: 1, choose: 0, acknowledge: 0,
   unlockPassword: 1, unlockRecovery: 1, lock: 0, saveSample: 0, checkpoint: 0,
   verifyBackup: 0, restorePassword: 1, restoreRecovery: 1, copySummary: 0,
-  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0, prepareMigration:1, finishMigration:0, cancelMigration:0, copyMigrationResult:0, chooseCandidate:0, unlockCandidatePassword:1, unlockCandidateRecovery:1, recoverCandidatePassword:1, recoverCandidateRecovery:1, lockCandidate:0, closeCandidate:0, copyCandidateResult:0 });
+  makeDurable:0, externalBackup:0, recoverPortablePassword:1, recoverPortableRecovery:1, inspectBrowserBackup:0, copyMigrationCheck:0, prepareMigration:1, finishMigration:0, cancelMigration:0, copyMigrationResult:0, chooseCandidate:0, unlockCandidatePassword:1, unlockCandidateRecovery:1, recoverCandidatePassword:1, recoverCandidateRecovery:1, lockCandidate:0, closeCandidate:0, copyCandidateResult:0, prepareRecoveryReplacement:1, finishRecoveryReplacement:1, cancelRecoveryReplacement:0, copyReplacementResult:0, openReplacementCandidate:0, dismissReplacementResult:0 });
 export class PilotError extends Error {
   constructor(code) { super(code); this.code = code; }
 }
@@ -29,7 +30,7 @@ export function validateArgs(action, args) {
   requireState(Object.hasOwn(ACTIONS, action) && args.length === ACTIONS[action], "INVALID_REQUEST");
   if (ACTIONS[action] === 1) {
     const value = args[0];
-    const recovery = action === "unlockRecovery" || action === "restoreRecovery" || action === "recoverPortableRecovery" || action === "unlockCandidateRecovery" || action === "recoverCandidateRecovery";
+    const recovery = action === "unlockRecovery" || action === "restoreRecovery" || action === "recoverPortableRecovery" || action === "unlockCandidateRecovery" || action === "recoverCandidateRecovery" || action === "finishRecoveryReplacement";
     requireState(typeof value === "string" && value.length <= 160 &&
       (recovery ? /^AGE-SECRET-KEY-1[0-9A-Z]{40,100}$/.test(value) : value.length >= 12 && !/[\x00-\x1f\x7f]/.test(value)), "INVALID_CREDENTIAL");
   }
@@ -46,6 +47,7 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
   const candidate=createCandidateReader({chooseCandidate,chooseCandidateBackup,chooseDestination});
   let paths, vault, keyPayload, recoveryPending = false, backup, restored, busy = false, closing = false, activeWork = Promise.resolve();
   let failedAttempts = 0, blockedUntil = 0, placementVerification = null, migrationCheck = null, migrationSourcePath = null, migrationPlan = null, migrationResult = null;
+  let replacementPlan=null,replacementResult=null;
 
   async function status(message = "") {
     const base = { syntheticOnly: true, state: vault ? (recoveryPending ? "recovery" : "unlocked") : paths ? "locked" : "welcome",
@@ -53,7 +55,8 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     // Locked status may never expose record counts, metadata, originals or keys.
     if (!vault || recoveryPending) return !paths ? {...base,
       ...(migrationCheck?{migrationCheck}:{}),...(migrationPlan?{migrationPrepared:true}:{}),
-      ...(migrationResult?{migrationResult}:{}),candidate: candidate.status(),
+      ...(migrationResult?{migrationResult}:{}),...(replacementPlan?{replacementPrepared:true,replacementTargets:{workspacePath:replacementPlan.workspacePath,backupPath:replacementPlan.backupPath}}:{}),
+      ...(replacementResult?{replacementResult}:{}),candidate: candidate.status(),
     } : base;
     const info = vault.verify();
     const cases=await readGeneratedCases(vault);
@@ -136,7 +139,52 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
       return status(action==="recover"?"Recovered candidate verified. Unlock the new copy.":action==="unlock"?"Encrypted candidate verified and unlocked read-only.":"Candidate state updated.");
     }catch(error){throw new PilotError(error?.code||"CANDIDATE_UNLOCK_FAILED");}
   }
+  const replacementError=error=>new PilotError(Object.hasOwn(replacementFailureMessages,error?.code)?error.code:"REPLACEMENT_VERIFY_FAILED");
   const handlers = {
+    async prepareRecoveryReplacement(password){
+      requireState(!paths&&!vault&&!migrationPlan&&!replacementPlan&&!replacementResult&&candidate.status().state==="none","REPLACEMENT_WELCOME_ONLY");
+      requireState(Date.now()>=blockedUntil,"TRY_LATER");
+      migrationCheck=null;migrationSourcePath=null;migrationResult=null;
+      try{
+        const prepared=await prepareRecoveryReplacement({password,chooseBackup:chooseCandidateBackup,chooseDestination});
+        if(!prepared)return status("Recovery-key replacement cancelled. Nothing was changed.");
+        replacementPlan=prepared.plan;failedAttempts=0;blockedUntil=0;
+        return {...await status("Save the new recovery key securely, then re-enter it from your saved copy."),replacementRecoveryKey:prepared.recoveryIdentity};
+      }catch(error){
+        replacementPlan=null;
+        if(error?.code==="REPLACEMENT_PASSWORD_FAILED"){failedAttempts++;if(failedAttempts>=3){blockedUntil=Date.now()+15000;failedAttempts=0;}}
+        throw replacementError(error);
+      }
+    },
+    async finishRecoveryReplacement(recoveryIdentity){
+      requireState(replacementPlan&&!paths&&!vault&&candidate.status().state==="none","REPLACEMENT_NOT_PENDING");
+      const plan=replacementPlan;
+      // A re-entry error leaves the plan pending and all folders untouched.
+      try{await confirmReplacementKey(plan,recoveryIdentity);}catch(error){throw replacementError(error);}
+      replacementPlan=null;
+      try{
+        replacementResult=await replaceRecoveryKey(plan,recoveryIdentity);
+        return status("New workspace and separate backup verified with both credentials. Original files preserved.");
+      }catch(error){throw replacementError(error);}
+    },
+    async cancelRecoveryReplacement(){
+      requireState(replacementPlan,"REPLACEMENT_NOT_PENDING");
+      replacementPlan=null;return status("Recovery-key replacement cancelled. Nothing was changed.");
+    },
+    async copyReplacementResult(){
+      requireState(replacementResult,"REPLACEMENT_NOT_PENDING");
+      copyToClipboard(JSON.stringify(replacementResult.result,null,2));
+      return status("Replacement verification copied. No credentials or paths included.");
+    },
+    async openReplacementCandidate(){
+      requireState(replacementResult&&!paths&&!vault&&candidate.status().state==="none","REPLACEMENT_WELCOME_ONLY");
+      await candidateAction("choose",replacementResult.workspacePath);
+      replacementResult=null;
+      return status("New verified workspace selected. Unlock it using your newly saved recovery key.");
+    },
+    async dismissReplacementResult(){
+      replacementResult=null;return status("New encrypted folders retained. You may open them at any time.");
+    },
     status: () => status(),
     chooseCandidate:()=>candidateAction("choose"),
     unlockCandidatePassword:password=>candidateAction("unlock",{password}),
@@ -322,6 +370,8 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
   function execute(action, ...args) {
     if (closing || busy) return Promise.reject(new PilotError("BUSY"));
     try { validateArgs(action, args); } catch (error) { return Promise.reject(error); }
+    if(replacementPlan&&!["status","finishRecoveryReplacement","cancelRecoveryReplacement"].includes(action))return Promise.reject(new PilotError("REPLACEMENT_PENDING"));
+    if(replacementResult&&!["status","copyReplacementResult","openReplacementCandidate","dismissReplacementResult"].includes(action))return Promise.reject(new PilotError("REPLACEMENT_RESULT_PENDING"));
     if(migrationPlan&&!["status","finishMigration","cancelMigration"].includes(action))return Promise.reject(new PilotError("MIGRATION_PENDING"));
     if(candidate.status().state!=="none"&&!["status","chooseCandidate","unlockCandidatePassword","unlockCandidateRecovery","recoverCandidatePassword","recoverCandidateRecovery","lockCandidate","closeCandidate","copyCandidateResult"].includes(action))return Promise.reject(new PilotError("CANDIDATE_LOCK_FIRST"));
     return serial(() => handlers[action](...args));
@@ -342,5 +392,5 @@ export function createSecureDesktopController({ chooseDirectory = async () => nu
     });
   }
   function candidateView(action,...args){return serial(()=>candidate.view(action,...args));}
-  return Object.freeze({ execute, caseView, fullView, candidateView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; migrationPlan=null; migrationSourcePath=null; candidate.close();lock(); } });
+  return Object.freeze({ execute, caseView, fullView, candidateView, waitForIdle: () => activeWork, async close() { closing = true; await activeWork; migrationPlan=null; migrationSourcePath=null; replacementPlan=null; replacementResult=null; candidate.close();lock(); } });
 }

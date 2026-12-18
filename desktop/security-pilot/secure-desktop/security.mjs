@@ -4,6 +4,7 @@ import { trustedPilotSender, PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset,
   restrictPilotContents, restrictPilotSession } from "../../pilot/security.mjs";
 import { ACTIONS, validateArgs, PilotError } from "./controller.mjs";
 import { recoveryFailureMessages, unlockFailureMessages } from "./candidateReader.mjs";
+import { replacementFailureMessages } from "./recoveryKeyReplacement.mjs";
 export { PILOT_URL, PILOT_ASSETS, PILOT_CSP, isPilotAsset, restrictPilotContents, restrictPilotSession };
 export const CHANNEL_PREFIX = "proveit-secure-pilot:";
 const ERRORS = Object.freeze({
@@ -15,6 +16,11 @@ const ERRORS = Object.freeze({
   ...Object.fromEntries(Object.entries(unlockFailureMessages).map(([code,text])=>[code,text+" No case data was changed."])),
   CANDIDATE_RECOVERY_FAILED: "Independent recovery failed. Check the encrypted backup folder, credential and new recovery destination. The source was not replaced.",
   ...Object.fromEntries(Object.entries(recoveryFailureMessages).map(([code,text])=>[code,text+" Existing workspace and backup were not replaced."])),
+  ...Object.fromEntries(Object.entries(replacementFailureMessages).map(([code,text])=>[code,text+" Existing workspace and backup were not replaced."])),
+  REPLACEMENT_WELCOME_ONLY: "Return to the welcome screen before replacing a recovery key.",
+  REPLACEMENT_NOT_PENDING: "No recovery-key replacement is pending.",
+  REPLACEMENT_PENDING: "Complete or cancel the pending recovery-key replacement first.",
+  REPLACEMENT_RESULT_PENDING: "Open the new verified workspace or return to welcome first.",
   MIGRATION_WELCOME_ONLY: "Close and reopen the pilot before inspecting a browser backup.",
   NO_MIGRATION_CHECK: "Check a saved backup first.",
   MIGRATION_PENDING: "Complete or cancel the pending migration first.",

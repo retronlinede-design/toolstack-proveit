@@ -332,3 +332,42 @@ required. Generated tests now exercise the dashboard IPC recovery-key route,
 standalone recovery, reopen after a fresh controller session, distinct wrong
 keys and checksum errors, and native/digest faults on a disposable recovered
 copy. Windows verification of the user's actual key is still required.
+
+## 09C: replace a recovery key from a verified encrypted migration backup
+
+Use **Replace recovery key** on the welcome screen. Supply the original working
+passphrase locally, select the exact completed encrypted migration backup, and
+choose two distinct permanent nonnested parent folders outside existing vaults
+and backups. New UUID folders are allocated only after you save the generated
+recovery key and paste it back from your saved copy. A wrong re-entry or cancel
+does not create any workspace or backup. Label this key with the NEW workspace
+path; preserve the earlier keys and folders.
+
+This operation copies the encrypted database bytes without changing the source
+database or its files, and creates new password/recovery envelopes for the
+same database key and vault ID. It verifies source manifest hashes again at
+completion, verifies both new credentials independently against the copied
+native database and a separate encrypted copy of the new backup, and reconciles
+the complete migration logical digest and original inventory. Readiness
+markers are issued only after verification. An existing generation is never
+overwritten. If verification fails, only new incomplete directories allocated
+by that operation may be removed; a crash can leave an incomplete folder that
+must not be treated as ready. The original password remains valid. This is
+credential rewrapping, NOT database-key rotation or revocation of old keys.
+Old copies and their original credentials remain usable. It does not repair
+already missing originals or enable real edits.
+
+After completion, use **Copy verification result**, then **Open new workspace**
+to select the exact new candidate without guessing a folder. Unlock with the
+new saved key, lock and reopen with the original passphrase. Restart the
+dashboard and independently recover the NEW backup with the new saved key into
+a separate permanent recovery-test folder. Compare digests. Retain all original
+copies. Independent Windows acceptance and the writable workspace gate remain
+required. Do not copy raw keys or passwords to chat; copied summaries contain
+only aggregate metadata. Prefer keeping the separate backup on another device.
+
+Focused test:
+`node --test desktop/security-pilot/secure-desktop/recoveryKeyReplacement.test.mjs`
+
+Optional generated actual-scale test:
+`PROVEIT_REPLACEMENT_SCALE=1 node --test --test-name-pattern=actual-scale desktop/security-pilot/secure-desktop/recoveryKeyReplacement.test.mjs`

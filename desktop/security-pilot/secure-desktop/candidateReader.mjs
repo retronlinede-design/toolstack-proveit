@@ -181,9 +181,9 @@ export function createCandidateReader({chooseCandidate=async()=>null,chooseCandi
   function lock(){session?.vault.close();session=undefined;}
   return Object.freeze({
     status,
-    async choose(){
+    async choose(completedPath){
       requireState(!session,"CANDIDATE_LOCK_FIRST");
-      const selected=await chooseCandidate();if(!selected)return status();
+      const selected=completedPath??await chooseCandidate();if(!selected)return status();
       try{paths=candidatePaths(selected);}catch{fail("CANDIDATE_FOLDER_FAILED");}
       recovered=undefined;return status();
     },
