@@ -127,3 +127,108 @@ test("recovery stages surface safe fixed diagnostics and cannot leak native erro
     assert.doesNotMatch(JSON.stringify(result),/GENERATED PRIVATE/);
   }
 });
+
+test("desktop IPC recovery-key unlock after restart distinguishes checksum, unrelated identity and integrity failures", {skip:!api}, async()=>{
+  const {generateIdentity,identityToRecipient}=await import("age-encryption");
+  const {installSecureHandlers,CHANNEL_PREFIX,PILOT_URL}=await import("./security.mjs");
+  const root=mkdtempSync(join(homedir(),"proveit-reader-key-generated-"));
+  let controller,remove;
+  try {
+    const {created,r,identity}=await setup(root);
+    let selected=created.workspacePath;
+    const backup=created.backupPath;
+    const files=["workspace.sqlite","password-key.age","recovery-key.age",migration.BACKUP_READY];
+    const fingerprint=dir=>Object.fromEntries(files.filter(name=>readdirSync(dir).includes(name)).map(name=>[name,hash(join(dir,name))]));
+    const originalBefore=fingerprint(selected),backupBefore=fingerprint(backup);
+    // Exercise the same named IPC channels selected by the real dashboard
+    // form, with owner-frame and credential validation enabled.
+    const handlers=new Map(),frame={url:PILOT_URL,parent:null},contents={mainFrame:frame,isDestroyed:()=>false};
+    const event={sender:contents,senderFrame:frame};
+    let copied;
+    async function restart(){
+      remove?.();await controller?.close();
+      controller=controllerModule.createSecureDesktopController({chooseCandidate:async()=>selected,chooseCandidateBackup:async()=>backup,chooseDestination:async()=>r,copyToClipboard:text=>{copied=text;}});
+      remove=installSecureHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,controller);
+    }
+    const invoke=(action,...args)=>handlers.get(CHANNEL_PREFIX+action)(event,...args);
+    const getCode=async(action,credential,expected)=>{
+      const result=await invoke(action,credential);
+      assert.equal(result.code,expected);
+      assert.match(result.error,/^U0[1-5] · /);
+      assert.equal((await invoke("status")).candidate.state,"locked");
+      assert.equal((await invoke("status")).candidate.summary,undefined);
+      for(const secret of [identity,password,selected,backup])assert.ok(!JSON.stringify(result).includes(secret));
+    };
+    await restart();
+    assert.equal((await invoke("chooseCandidate")).candidate.state,"locked");
+    const brokenChecksum=identity.slice(0,-1)+(identity.endsWith("Q")?"P":"Q");
+    await getCode("unlockCandidateRecovery",brokenChecksum,"CANDIDATE_UNLOCK_FAILED_KEY_FORMAT");
+    const other=await generateIdentity();
+    await getCode("unlockCandidateRecovery",other,"CANDIDATE_UNLOCK_FAILED_ENVELOPE");
+    // The correct key succeeds after two failed attempts, including the same
+    // controller validation and native database read-only verification.
+    const original=await invoke("unlockCandidateRecovery",identity);
+    assert.equal(original.candidate.summary.logicalSha256,created.result.logicalSha256);
+    assert.equal(original.candidate.summary.originalCount,2);
+    assert.equal(original.candidate.summary.missingReferences,1);
+    await invoke("copyCandidateResult");
+    assert.equal(JSON.parse(copied).verified,true);
+    for(const secret of [identity,password,selected,backup])assert.ok(!copied.includes(secret));
+    assert.deepEqual(fingerprint(selected),originalBefore);
+    await restart();
+    await invoke("chooseCandidate");
+    const byPassword=await invoke("unlockCandidatePassword",password);
+    assert.equal(byPassword.candidate.summary.logicalSha256,original.candidate.summary.logicalSha256);
+    await restart();
+
+    // Independent recovery can use the saved key end-to-end, not the password
+    // or an active workspace session; the restored copy also uses that key.
+    renameSync(selected,selected+"-offline");
+    const recovered=await invoke("recoverCandidateRecovery",identity);
+    assert.equal(recovered.candidate.state,"locked");
+    selected=recovered.candidate.workspacePath;
+    const unlocked=await invoke("unlockCandidateRecovery",identity);
+    assert.equal(unlocked.candidate.summary.recovered.method,"recovery");
+    assert.equal(unlocked.candidate.summary.logicalSha256,created.result.logicalSha256);
+    await restart();
+    await invoke("chooseCandidate");
+    const reopened=await invoke("unlockCandidateRecovery",identity);
+    assert.equal(reopened.candidate.summary.logicalSha256,created.result.logicalSha256);
+    assert.deepEqual(fingerprint(backup),backupBefore);
+    await restart();
+
+    // Inject faults only into the generated recovered test copy. A matching
+    // credential and successfully decrypted envelope must not bypass DB checks.
+    const envelope=join(selected,"recovery-key.age"),savedEnvelope=readFileSync(envelope);
+    const key=await primitives.unlockEnvelope(join(selected,"password-key.age"),{password},provider.CANDIDATE_KEY_FORMAT);
+    const wrongKey={...key,databaseKey:key.databaseKey.replace(/^./,key.databaseKey[0]==="0"?"1":"0")};
+    const wrongEnvelopes=await primitives.createKeyEnvelopes(wrongKey,password,await identityToRecipient(identity),provider.CANDIDATE_KEY_FORMAT);
+    writeFileSync(envelope,wrongEnvelopes.recovery);
+    await invoke("chooseCandidate");
+    await getCode("unlockCandidateRecovery",identity,"CANDIDATE_UNLOCK_FAILED_OPEN");
+    writeFileSync(envelope,savedEnvelope);
+    const marker=join(selected,migration.CANDIDATE_READY),savedMarker=readFileSync(marker);
+    const wrongMarker=JSON.parse(savedMarker);
+    wrongMarker.logicalSha256="0".repeat(64);
+    writeFileSync(marker,JSON.stringify(wrongMarker));
+    await getCode("unlockCandidateRecovery",identity,"CANDIDATE_UNLOCK_FAILED_VERIFY");
+    writeFileSync(marker,savedMarker);
+    // Existing rate limit remains in place for staged unlock failures.
+    await getCode("unlockCandidateRecovery",other,"CANDIDATE_UNLOCK_FAILED_ENVELOPE");
+    assert.equal((await invoke("unlockCandidateRecovery",identity)).code,"TRY_LATER");
+    await restart();
+    await invoke("chooseCandidate");
+    assert.equal((await invoke("unlockCandidateRecovery",identity)).candidate.summary.verified,true);
+    assert.deepEqual(fingerprint(backup),backupBefore);
+    assert.deepEqual(fingerprint(created.workspacePath+"-offline"),originalBefore);
+  }finally{remove?.();await controller?.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test("candidate unlock diagnostics only expose fixed safe codes", {skip:!api},async()=>{
+  const {safeError}=await import("./security.mjs");
+  for(const [code,message] of Object.entries(api.unlockFailureMessages)){
+    const error=new controllerModule.PilotError(code);
+    error.message="PRIVATE EXCEPTION OR CREDENTIAL";
+    assert.deepEqual(safeError(error),{code,error:message+" No case data was changed."});
+  }
+});

@@ -1,6 +1,7 @@
 // Independent reopen and recovery for real encrypted migration candidates.
 // This path has no generic writes, synthetic record commands or network access.
 import { randomUUID,createHash } from "node:crypto";
+import { identityToRecipient } from "age-encryption";
 import { realpathSync,lstatSync,readFileSync,readdirSync,mkdirSync,rmSync,copyFileSync,constants } from "node:fs";
 import { join,basename } from "node:path";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -55,15 +56,37 @@ export async function verifyCandidateBackup(selected){
   return {root,manifest};
 }
 const credentialFile=credentials=>typeof credentials.password==="string"?PASSWORD:RECOVERY;
+// Keep diagnosis local and stage-specific. In particular, a valid age identity
+// does not prove that the selected envelope was encrypted for that identity.
+export const unlockFailureMessages=Object.freeze({
+  CANDIDATE_UNLOCK_FAILED_FOLDER:"U01 · Candidate folder or readiness verification failed.",
+  CANDIDATE_UNLOCK_FAILED_KEY_FORMAT:"U02 · Recovery key could not be decoded or validated. Check the complete key.",
+  CANDIDATE_UNLOCK_FAILED_ENVELOPE:"U03 · Credential could not unlock the selected key envelope. The key may not match this workspace, or the envelope may be damaged.",
+  CANDIDATE_UNLOCK_FAILED_OPEN:"U04 · Key envelope unlocked, but the encrypted database could not be opened read-only.",
+  CANDIDATE_UNLOCK_FAILED_VERIFY:"U05 · Database opened, but its logical integrity verification failed.",
+});
 async function openVerified(paths,credentials) {
-  const validated=candidatePaths(paths.root);
-  const key=await unlockEnvelope(join(validated.root,credentialFile(credentials)),credentials,CANDIDATE_KEY_FORMAT);
-  const vault=createCandidateAdapter(key,validated.root).openReadOnly(join(validated.root,DB));
-  try{
+  let phase="FOLDER",vault;
+  try {
+    const validated=candidatePaths(paths.root);
+    if(typeof credentials.recoveryIdentity==="string"){
+      phase="KEY_FORMAT";
+      // The pinned age implementation checks the Bech32 checksum, prefix and
+      // decoded length. Do not retain or expose the derived public recipient.
+      await identityToRecipient(credentials.recoveryIdentity);
+    }
+    phase="ENVELOPE";
+    const key=await unlockEnvelope(join(validated.root,credentialFile(credentials)),credentials,CANDIDATE_KEY_FORMAT);
+    phase="OPEN";
+    vault=createCandidateAdapter(key,validated.root).openReadOnly(join(validated.root,DB));
+    phase="VERIFY";
     const snapshot=await describe(vault);
     assert(snapshot.verification.encrypted&&snapshot.verification.syntheticOnly===false&&logicalDigest(snapshot)===validated.marker.logicalSha256,"Candidate logical digest differs.");
     return {vault,snapshot,paths:validated};
-  }catch(error){vault.close();throw error;}
+  }catch{
+    try{vault?.close();}catch{fail("CANDIDATE_UNLOCK_FAILED");}
+    fail("CANDIDATE_UNLOCK_FAILED_"+phase);
+  }
 }
 
 // Fixed recovery stages are safe to display. No native message, path,
@@ -168,7 +191,7 @@ export function createCandidateReader({chooseCandidate=async()=>null,chooseCandi
       requireState(paths&&!session,"CANDIDATE_LOCK_FIRST");
       requireState(Date.now()>=blockedUntil,"TRY_LATER");
       try{session=await openVerified(paths,credentials);paths=session.paths;failed=0;blockedUntil=0;return status();}
-      catch{lock();failed++;if(failed>=3){blockedUntil=Date.now()+15000;failed=0;}fail("CANDIDATE_UNLOCK_FAILED");}
+      catch(error){lock();failed++;if(failed>=3){blockedUntil=Date.now()+15000;failed=0;}fail(Object.hasOwn(unlockFailureMessages,error?.code)?error.code:"CANDIDATE_UNLOCK_FAILED");}
     },
     async recover(credentials){
       requireState(!session,"CANDIDATE_LOCK_FIRST");

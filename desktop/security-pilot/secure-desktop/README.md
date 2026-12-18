@@ -315,3 +315,20 @@ text crosses IPC. Existing source and active workspace are never replaced;
 only an exclusively allocated incomplete copy may be cleaned up. No changes
 to recovery verification requirements. Windows retry and independent recovery
 remain required.
+
+### 09B-K1: candidate recovery-key unlock diagnostics
+
+A real password-based independent recovery passed, but the user's recovery-key
+unlock subsequently failed. The cause is not yet determined. Test the same
+completed original candidate using the existing recovery key locally; report
+only the fixed on-screen code U01–U05 or the success summary. U01 is folder
+validation, U02 key decoding/validation, U03 envelope unlock, U04 native
+read-only open and U05 logical integrity. U03 does not establish that the key
+is incorrect; a damaged or mismatched envelope is also possible. No secrets
+or native error text leave the main process. Do not generate a replacement
+key or modify any source file during this diagnostic. The same lock state,
+attempt throttling, read-only open and full digest verification remain
+required. Generated tests now exercise the dashboard IPC recovery-key route,
+standalone recovery, reopen after a fresh controller session, distinct wrong
+keys and checksum errors, and native/digest faults on a disposable recovered
+copy. Windows verification of the user's actual key is still required.
