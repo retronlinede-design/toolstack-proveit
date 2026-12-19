@@ -15,7 +15,7 @@ const password="generated-10a-working-passphrase";
 const hash=path=>createHash("sha256").update(readFileSync(path)).digest("hex");
 const fingerprint=dir=>Object.fromEntries(readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>[x.name,hash(join(dir,x.name))]));
 const rejectCode=(promise,code)=>assert.rejects(promise,error=>error.code===code);
-async function setup(root,scale=false){
+async function setup(root,scale=false,supplemental=false){
   const paths=Object.fromEntries(["original","migrationBackup","working","workingBackup","recovery"].map(name=>[name,join(root,name)]));
   for(const path of Object.values(paths))mkdirSync(path);
   const a=(id,imageId)=>({id,name:"Generated original",storage:{type:"indexeddb",imageId}});
@@ -23,6 +23,11 @@ async function setup(root,scale=false){
     {id:"private-case-a",name:"PRIVATE GENERATED CASE A",revision:8,incidents:[{id:"inc",title:"PRIVATE INCIDENT",legacyRecordExtension:{retain:"original"},linkedEvidenceIds:[]}],documents:[{id:"doc",title:"PRIVATE DOCUMENT",attachments:[a("a","image-a")]}],tasks:[{id:"task",title:"Generated missing",attachments:[a("b","absent")]}],legacyCustomField:{notes:"Retain exactly"}},
     {id:"private-case-b",name:"PRIVATE GENERATED CASE B",revision:3,privacyLock:{pin:"1234"},evidence:[{id:"evidence",title:"PRIVATE EVIDENCE",attachments:[a("c","image-b")]}]},
   ];
+  if(supplemental){
+    Object.assign(cases[0].documents[0],{title:" PRIVATE DOCUMENT ",category:"legal",documentDate:"2026-01-15",source:"Generated source",linkedRecordIds:["inc"],linkedPartyIds:["party"],sequenceGroup:"Legacy file group",legacyDocumentExtension:{preserve:"exactly"}});
+    cases[0].documents.push({id:"tracking",title:"Generated tracking record",textContent:"[TRACK RECORD]\nlegacy custom metadata",legacyField:"unchanged"});
+    cases[0].parties=[{id:"party",displayName:"Generated existing party",entityType:"person",aliases:["One, Two","Other"],roles:["witness"],tags:["Existing, tag"],contact:{email:"generated@example.invalid",phone:"123",website:"",preferredMethod:"post",notes:"Hidden contact notes",legacyContact:"keep"},address:{line1:"Generated address",legacyAddress:"keep"},legacyPartyExtension:{retain:true}}];
+  }
   for(const item of cases){
     item.createdAt=item.updatedAt="2026-01-15T09:00:00.000Z";
     for(const type of ["incidents","evidence","documents","tasks"])for(const record of item[type]||[]){record.date="2026-01-15";record.createdAt=record.updatedAt=item.createdAt;}
@@ -433,5 +438,90 @@ test("live GPT delta: reviewed native batch, backup gate, one-time approval, los
     const recovered=await work.createWorkingCopy({selected:backed.working.backupPath,destination:f.recovery,credentials:{recoveryIdentity:f.identity},kind:"working"});
     session=await work.openWorkingCopy(recovered.paths.root,{recoveryIdentity:f.identity});
     assert.equal(work.workingSummary(session).logicalSha256,current.logicalSha256);
+  }finally{remove?.();await ctl?.close();work.closeWorkingCopy(session);rmSync(root,{recursive:true,force:true});}
+});
+
+test("live document and party edits retain originals, legacy metadata, hidden contact fields, and recover independently",{skip:!work},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-document-party-"));
+  let ctl,session,remove;
+  try{
+    const f=await setup(root,false,true),source=f.created.backupPath,sourceBefore=fingerprint(source);
+    const file=join(root,"generated-register.txt"),bytes=Buffer.from("Generated source original\r\n\x00exact bytes");writeFileSync(file,bytes);
+    const {liveRecordInput}=await import("../../../src/platform/liveRecordFields.js");
+    const {formToPartyInput,partyToForm}=await import("../../../src/components/caseDetail/partiesViewHelpers.js");
+    const {installLiveHandlers,LIVE_PREFIX}=await import("./fullAppSecurity.mjs"),{CASE_URL}=await import("./caseViewSecurity.mjs");
+    let chosen=[file],pickerCount=0;
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>source,chooseLiveFiles:async()=>{pickerCount++;return chosen;},
+      chooseDestination:async purpose=>purpose==="working-workspace"?f.working:purpose==="working-backup"?f.workingBackup:f.recovery});
+    const made=await ctl.execute("createLiveWorkingPassword",password),workingPath=made.working.workspacePath;
+    await ctl.execute("unlockWorkingPassword",password);
+    const handlers=new Map(),frame={url:CASE_URL,parent:null},contents={mainFrame:frame,isDestroyed:()=>false};
+    const event={sender:contents,senderFrame:frame};
+    remove=installLiveHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,ctl);
+    const invoke=(action,...args)=>handlers.get(LIVE_PREFIX+action)(event,...args);
+    const baseline=(await ctl.execute("status")).working.summary,firstSnapshot=await invoke("snapshot");
+    let current=firstSnapshot.cases.find(x=>x.id==="private-case-a");
+    const other=firstSnapshot.cases.find(x=>x.id==="private-case-b");
+    const context=(type,recordId)=>({caseId:current.id,baseRevision:current.revision,recordType:type,recordId});
+    const send=(type,recordId,input)=>invoke("record",{...context(type,recordId),input:liveRecordInput(type,input)});
+    const save=async(type,recordId,input)=>{const saved=await send(type,recordId,input);assert.equal(saved.error,undefined,JSON.stringify(saved));current=saved.case;return saved;};
+    const party=current.parties[0],unchanged=formToPartyInput(partyToForm(party));
+    const native=liveRecordInput("parties",unchanged);
+    assert.deepEqual(Object.keys(native.contact).sort(),["email","phone","website"]);
+    assert.equal((await invoke("stage",context("parties",party.id))).code,"LIVE_REQUEST");assert.equal(pickerCount,0);
+    assert.equal((await invoke("record",{...context("parties",party.id),input:{...native,contact:{...native.contact,preferredMethod:"evil"}}})).code,"LIVE_REQUEST");
+    assert.equal((await invoke("record",{...context("parties",party.id),input:{...native,entityType:"bogus"}})).code,"LIVE_REQUEST");
+    assert.equal((await invoke("record",{...context("parties",null),caseId:other.id,baseRevision:other.revision,input:native})).code,"LIVE_PIN");
+    assert.equal((await invoke("record",{...context("parties",party.id),baseRevision:1,input:native})).code,"LIVE_STALE");
+    const noChange=await save("parties",party.id,unchanged);assert.equal(noChange.case.revision,8);
+    await save("parties",party.id,{...unchanged,jobTitle:"Generated revised role",contact:{...unchanged.contact,phone:"456"}});
+    assert.equal(current.revision,9);
+    const addedParty=await save("parties",null,{displayName:"Generated new party",entityType:"organisation",roles:["representative"]});
+    assert.equal(current.revision,10);assert.ok(addedParty.recordId);
+    const doc=current.documents.find(x=>x.id==="doc"),track=current.documents.find(x=>x.id==="tracking");
+    await save("documents",doc.id,doc);assert.equal(current.revision,10);
+    assert.equal((await invoke("stage",context("documents",track.id))).code,"LIVE_TRACKING");
+    assert.equal((await send("documents",track.id,{...track,title:"Generated changed tracking"})).code,"LIVE_TRACKING");
+    assert.equal((await send("documents",doc.id,{...doc,textContent:"[TRACK RECORD]"})).code,"LIVE_TRACKING");
+    assert.equal((await send("documents",doc.id,{...doc,sequenceGroup:"Unapproved group"})).code,"LIVE_GROUP");
+    assert.equal((await send("documents",doc.id,{...doc,documentDate:"2026-02-30"})).code,"LIVE_REQUEST");
+    assert.equal((await send("documents",doc.id,{...doc,linkedRecordIds:["nonexistent"]})).code,"LIVE_LINK");
+    assert.equal((await send("documents",doc.id,{...doc,attachments:[]})).code,"LIVE_ATTACHMENTS");
+    const staged=await invoke("stage",context("documents",doc.id));assert.equal(staged.error,undefined,JSON.stringify(staged));assert.equal(staged.attachments.length,1);
+    const attachment=staged.attachments[0];
+    assert.equal((await send("documents",doc.id,{...doc,attachments:[...doc.attachments,{...attachment,name:"forged"}]})).code,"LIVE_ATTACHMENTS");
+    await save("documents",doc.id,{...doc,summary:"Generated updated summary",linkedPartyIds:[party.id,addedParty.recordId],attachments:[...doc.attachments,attachment]});
+    assert.equal(current.revision,11);
+    const savedDoc=current.documents.find(x=>x.id===doc.id);assert.deepEqual(savedDoc.attachments,[...doc.attachments,attachment]);
+    const preview=await invoke("original",attachment.storage.imageId);assert.equal(preview.image.sha256,createHash("sha256").update(bytes).digest("hex"));
+    const newContext=context("documents",null);
+    const draft=await invoke("stage",newContext);assert.equal(draft.attachments.length,1);
+    await invoke("discard");assert.equal((await send("documents",null,{title:"Generated canceled document",attachments:draft.attachments})).code,"LIVE_ATTACHMENTS");
+    const newDraft=await invoke("stage",newContext);
+    const savedNew=await save("documents",null,{title:"Generated attendance source",category:"other",documentDate:"2026-12-10",source:"Generated register",attachments:newDraft.attachments,linkedRecordIds:["inc"],linkedPartyIds:[addedParty.recordId]});
+    assert.equal(current.revision,12);
+    assert.equal(savedNew.case.documents.find(x=>x.id===savedNew.recordId).documentDate,"2026-12-10");
+    const after=await invoke("snapshot");assert.deepEqual(after.cases.find(x=>x.id===other.id),other);
+    assert.deepEqual(current.incidents,firstSnapshot.cases.find(x=>x.id===current.id).incidents);
+    const summary=(await ctl.execute("status")).working.summary;
+    assert.equal(summary.recordCounts.documents,baseline.recordCounts.documents+1);
+    assert.equal(summary.recordCounts.parties,baseline.recordCounts.parties+1);
+    assert.equal(summary.originalCount,baseline.originalCount+2);assert.equal(summary.missingReferences,baseline.missingReferences);
+    assert.equal(summary.workspaceRevision,baseline.workspaceRevision+4);
+    const backed=await ctl.execute("checkpointWorkingPassword",password);
+    await ctl.close();ctl=undefined;remove();remove=undefined;
+    session=await work.openWorkingCopy(workingPath,{password});
+    const raw=session.snapshot.cases.find(x=>x.id===current.id),rawParty=raw.parties.find(x=>x.id===party.id),rawDoc=raw.documents.find(x=>x.id===doc.id);
+    assert.deepEqual(rawParty.legacyPartyExtension,{retain:true});
+    assert.equal(rawParty.contact.preferredMethod,"post");assert.equal(rawParty.contact.notes,"Hidden contact notes");assert.equal(rawParty.contact.legacyContact,"keep");assert.equal(rawParty.contact.phone,"456");
+    assert.equal(rawParty.address.legacyAddress,"keep");assert.deepEqual(rawParty.aliases,["One, Two","Other"]);assert.deepEqual(rawParty.tags,["Existing, tag"]);
+    assert.deepEqual(rawDoc.legacyDocumentExtension,{preserve:"exactly"});assert.equal(rawDoc.sequenceGroup,"Legacy file group");
+    assert.equal(rawDoc.summary,"Generated updated summary");assert.equal(rawDoc.title," PRIVATE DOCUMENT ");
+    assert.equal(raw.documents.find(x=>x.id==="tracking").textContent,"[TRACK RECORD]\nlegacy custom metadata");
+    assert.equal(work.workingSummary(session).logicalSha256,summary.logicalSha256);
+    work.closeWorkingCopy(session);session=undefined;assert.deepEqual(fingerprint(source),sourceBefore);
+    const recovered=await work.createWorkingCopy({selected:backed.working.backupPath,destination:f.recovery,credentials:{recoveryIdentity:f.identity},kind:"working"});
+    session=await work.openWorkingCopy(recovered.paths.root,{recoveryIdentity:f.identity});
+    assert.equal(work.workingSummary(session).logicalSha256,summary.logicalSha256);
   }finally{remove?.();await ctl?.close();work.closeWorkingCopy(session);rmSync(root,{recursive:true,force:true});}
 });

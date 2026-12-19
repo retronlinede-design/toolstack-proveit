@@ -43,6 +43,7 @@ const LIVE_MESSAGES=Object.freeze({
   LIVE_CONTEXT_LIMIT:"Case context is too large to copy safely.",
   LIVE_ATTACHMENTS:"Existing originals cannot be removed or replaced. Select files through the native picker.",
   LIVE_LINK:"Select a valid record or party in this case.",
+  LIVE_TRACKING:"Tracking record changes require a separate native workflow. No changes were saved.",
   LIVE_GROUP:"Sequence-group changes are not enabled in the first writable desktop release.",
   LIVE_LIMIT:"Select up to 12 new files, 25 MiB each, 64 MiB total per save.",
   LIVE_FILE:"File could not be read safely. Select a supported regular local file, up to 25 MiB.",

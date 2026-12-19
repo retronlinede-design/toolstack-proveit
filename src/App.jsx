@@ -885,6 +885,8 @@ export default function ProveItApp() {
   const [editingLedgerId, setEditingLedgerId] = useState(null);
 
   const [documentModalOpen, setDocumentModalOpen] = useState(false);
+  const [documentBusy, setDocumentBusy] = useState(false);
+  const documentBusyRef = useRef(false);
   const [documentForm, setDocumentForm] = useState(EMPTY_DOCUMENT_FORM);
   const documentTitleInputRef = useRef(null);
   const documentFormFingerprintRef = useRef("");
@@ -1780,6 +1782,7 @@ export default function ProveItApp() {
   };
 
   async function saveTrackingRecordTable(documentId, tableText) {
+    if (desktopLive) { showAppNotice("warning", "Tracking records are review-only in this desktop release."); return false; }
     if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCaseId || !documentId) return false;
 
@@ -1803,6 +1806,7 @@ export default function ProveItApp() {
     }
   }
   async function deleteDocumentEntry(entryId) {
+    if (desktopPilot) { showAppNotice("warning", "Document deletion is not enabled in the encrypted desktop."); return false; }
     if (!selectedCaseId || !entryId) return;
 
     const confirmed = window.confirm("Delete this document?");
@@ -1853,13 +1857,14 @@ export default function ProveItApp() {
     const targetCase = cases.find(c => c.id === selectedCaseId);
     if (!targetCase) return false;
 
-    let updatedCase = upsertPartyInCase(targetCase, partyInput, editingPartyId);
+    let updatedCase = desktopPilot ? null : upsertPartyInCase(targetCase, partyInput, editingPartyId);
     try {
       if (desktopPilot) updatedCase = await savePilotRecord({caseId:targetCase.id,baseRevision:targetCase.revision,recordType:"parties",recordId:editingPartyId,input:partyInput});
       else await saveCase(updatedCase, {
         operation: editingPartyId ? "updateParty" : "createParty",
       });
       setCases(prev => prev.map(c => (c.id === updatedCase.id ? updatedCase : c)));
+      if (desktopLive) showAppNotice("success", `Party saved to encrypted workspace · case revision ${updatedCase.revision}`);
       return true;
     } catch (error) {
       console.error("Failed to save party", error);
@@ -1898,6 +1903,8 @@ export default function ProveItApp() {
   }
 
   const openDocumentModal = (preset = {}, documentId = null, mode = "document", options = {}) => {
+    if (desktopLive && (mode === "record" || hasTrackingRecordMarker(preset.textContent || ""))) { showAppNotice("warning", "Tracking records are review-only in this desktop release."); return; }
+    if (desktopLive && !documentId && (preset.sequenceGroup || preset.sequenceGroupId)) { showAppNotice("warning", "Create documents from the Documents tab. Issue assignment is not enabled yet."); return; }
     if (desktopReadOnly && !documentId) { showAppNotice("warning", "Read-only encrypted workspace."); return; }
     const nextForm = {
       ...EMPTY_DOCUMENT_FORM,
@@ -1957,6 +1964,7 @@ export default function ProveItApp() {
   };
 
   const requestCloseDocumentModal = () => {
+    if (documentBusyRef.current) return;
     if (documentFormFingerprintRef.current !== JSON.stringify(documentForm)) {
       setDocumentDiscardPromptOpen(true);
       return;
@@ -2042,6 +2050,8 @@ export default function ProveItApp() {
   };
 
   const saveDocumentEntry = async () => {
+    if (documentBusyRef.current) return;
+    if (desktopLive && documentModalMode === "record") { showAppNotice("warning", "Tracking records are review-only in this desktop release."); return; }
     if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     if (!selectedCaseId || !documentForm.title.trim()) return;
 
@@ -2051,14 +2061,16 @@ export default function ProveItApp() {
     const documentInput = documentModalMode === "record"
       ? ensureRecordDocumentForm(documentForm)
       : documentForm;
-    let updatedCase = upsertDocumentEntryInCase(currentCase, documentInput, editingDocumentId);
-    const newImageIds = getNewImageIdsForCaseUpdate(currentCase, updatedCase);
+    let updatedCase = desktopPilot ? null : upsertDocumentEntryInCase(currentCase, documentInput, editingDocumentId);
+    const newImageIds = desktopPilot ? [] : getNewImageIdsForCaseUpdate(currentCase, updatedCase);
+    if (desktopLive) { documentBusyRef.current = true; setDocumentBusy(true); }
 
     try {
       if (desktopPilot) updatedCase = await savePilotRecord({caseId:currentCase.id,baseRevision:currentCase.revision,recordType:"documents",recordId:editingDocumentId,input:documentInput});
       else await saveCase(updatedCase);
       setCases((prev) => prev.map((c) => (c.id === currentCase.id ? updatedCase : c)));
-      if (documentOpenedFromSequenceManager?.onSaved) {
+      if (desktopLive) showAppNotice("success", `Document saved to encrypted workspace · case revision ${updatedCase.revision}`);
+      if (!desktopLive && documentOpenedFromSequenceManager?.onSaved) {
         const savedDocument = updatedCase.documents?.find((doc) => doc.id === (editingDocumentId || documentInput.id));
         const sequenceManagerContext = documentOpenedFromSequenceManager;
         closeDocumentModal({ skipSequenceManagerRestore: true });
@@ -2079,6 +2091,8 @@ export default function ProveItApp() {
       }
       showAppNotice("error", error.message || "Could not save this document.");
       return;
+    } finally {
+      if (desktopLive) { documentBusyRef.current = false; setDocumentBusy(false); }
     }
 
     closeDocumentModal();
@@ -2086,11 +2100,13 @@ export default function ProveItApp() {
 
   const handleDocumentFiles = async (event) => {
     if (desktopPilot) {
-      if (!selectedCase) return;
+      if (!selectedCase || documentBusyRef.current || desktopReadOnly) return;
+      if (desktopLive) { documentBusyRef.current = true; setDocumentBusy(true); }
       try {
         const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,recordType:"documents",recordId:editingDocumentId});
         setDocumentForm(prev => ({...prev,attachments:[...(prev.attachments || []),...staged]}));
       } catch (error) { showAppNotice("error",error.message || "Could not select files."); }
+      finally { if (desktopLive) { documentBusyRef.current = false; setDocumentBusy(false); } }
       return;
     }
     const files = Array.from(event.target.files || []);
@@ -2274,7 +2290,9 @@ export default function ProveItApp() {
     setDocumentSequenceGroupMode(CREATE_NEW_SEQUENCE_GROUP_OPTION);
   }, [documentForm.sequenceGroup, documentModalOpen, existingDocumentSequenceGroups]);
 
-  const renderDocumentSequenceGroupField = () => (
+  const renderDocumentSequenceGroupField = () => desktopLive ? (
+    <div><label className="text-xs font-bold uppercase text-neutral-400 block mb-1">Issue</label><p className="text-sm">{documentForm.sequenceGroup || "Not assigned"}</p><p className="text-xs text-neutral-500">Issue assignment is not editable in this desktop release.</p></div>
+  ) : (
     <div>
       <label className="text-xs font-bold uppercase text-neutral-400 block mb-1">Issue</label>
       <p className="mb-2 text-xs text-neutral-500">Assign this document to the Issue or case thread it belongs to.</p>
@@ -4228,8 +4246,8 @@ const handleRecordFiles = async (event) => {
     </div>
   ) : (
     <div className="flex flex-wrap justify-end gap-2">
-      <button type="button" onClick={saveDocumentEntry} className="proveit-record-primary-action">{documentModalMode === "record" ? "Save record" : "Save document"}</button>
-      <button type="button" onClick={requestCloseDocumentModal} className="proveit-record-secondary-action">Cancel</button>
+      <button type="button" onClick={saveDocumentEntry} disabled={documentBusy} className="proveit-record-primary-action">{documentBusy ? "Working…" : documentModalMode === "record" ? "Save record" : "Save document"}</button>
+      <button type="button" onClick={requestCloseDocumentModal} disabled={documentBusy} className="proveit-record-secondary-action">Cancel</button>
     </div>
   );
   const ledgerModalFooter = ledgerDiscardPromptOpen ? (
@@ -4377,7 +4395,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents and evidence; other records are available to review. Reviewed GPT updates support incidents and evidence. Additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
+        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents, evidence, documents and parties. Reviewed GPT updates support incidents and evidence. Tracking records, additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
       </section>}
       {appNotice ? (
         <div
@@ -5875,7 +5893,7 @@ const handleRecordFiles = async (event) => {
             footer={documentModalFooter}
             className="proveit-document-editor-dialog"
           >
-
+            <fieldset disabled={documentBusy} className="min-w-0">
               {documentModalMode === "record" ? (
               <div className="space-y-4">
                 <section className="rounded-2xl border border-neutral-200 bg-neutral-50/60 p-4">
@@ -6148,7 +6166,7 @@ const handleRecordFiles = async (event) => {
                     onClick={() => desktopPilot ? handleDocumentFiles() : document.getElementById('document-attachments-input').click()}
                     className="mb-3 rounded-xl border border-lime-500 bg-white px-4 py-2 text-xs font-bold text-neutral-800 shadow-sm hover:bg-lime-50 transition-all active:scale-95"
                   >
-                    {desktopPilot ? "Select test files" : "Attach Document"}
+                    {desktopLive ? "Attach Document" : desktopPilot ? "Select test files" : "Attach Document"}
                   </button>
 
                   {documentForm.attachments?.length > 0 ? (
@@ -6221,7 +6239,7 @@ const handleRecordFiles = async (event) => {
                 />
               </div>
               )}
-
+            </fieldset>
           </DialogShell>
         )}
 

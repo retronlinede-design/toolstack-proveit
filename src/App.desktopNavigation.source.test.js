@@ -50,3 +50,18 @@ test("live GPT updates use only the native reviewed modal, not the browser impor
   assert.match(modal,/disabled=\{!!busy\|\|!review\?\.backupCurrent\}/);
   assert.doesNotMatch(modal,/saveCase|ingestGptDelta|localStorage|indexedDB|applyWithoutBackup/);
 });
+test("live document and party editing avoids the browser save and keeps unsupported actions unavailable",()=>{
+  const docs=readFileSync(new URL("./components/caseDetail/DocumentsTab.jsx",import.meta.url),"utf8");
+  const parties=readFileSync(new URL("./components/caseDetail/PartiesTab.jsx",import.meta.url),"utf8");
+  const records=readFileSync(new URL("./components/caseDetail/RecordsTab.jsx",import.meta.url),"utf8");
+  assert.match(app,/if \(desktopPilot\) updatedCase = await savePilotRecord\(\{caseId:currentCase.id,baseRevision:currentCase.revision,recordType:"documents"/);
+  assert.match(app,/if \(desktopPilot\) updatedCase = await savePilotRecord\(\{caseId:targetCase.id,baseRevision:targetCase.revision,recordType:"parties"/);
+  assert.match(app,/if \(desktopLive\) \{ documentBusyRef.current = true; setDocumentBusy\(true\); \}/);
+  assert.match(app,/if \(desktopLive\) \{ showAppNotice\("warning", "Tracking records are review-only/);
+  assert.match(detail,/preserveOriginals=\{desktopLive\}/);
+  assert.match(detail,/preserveParties=\{desktopLive\}/);
+  assert.match(detail,/<RecordsTab\s+readOnly=\{desktopLive\}/);
+  assert.match(docs,/filter\(action => !preserveOriginals \|\| !\["convert","delete"\].includes\(action.key\)\)/);
+  assert.match(parties,/filter\(action => !preserveParties \|\| action.key !== "delete"\)/);
+  assert.match(records,/Tracking records are available to review/);
+});

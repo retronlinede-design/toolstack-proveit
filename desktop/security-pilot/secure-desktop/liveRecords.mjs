@@ -4,7 +4,8 @@
 import { randomUUID,createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { normalizeStoredCase } from "../../../src/domain/caseNormalization.js";
-import { normalizeRecord } from "../../../src/domain/caseDomain.js";
+import { normalizeRecord,normalizeDocumentEntry,normalizeParty,PARTY_ENTITY_TYPES,PARTY_ROLES,PARTY_STATUSES,PARTY_CONFIDENTIALITY_LEVELS } from "../../../src/domain/caseDomain.js";
+import { formToPartyInput,partyToForm } from "../../../src/components/caseDetail/partiesViewHelpers.js";
 import { liveRecordFields } from "../../../src/platform/liveRecordFields.js";
 import { collectEmbeddedCaseImageIds,buildAttachmentInventory } from "../../../src/storage/attachmentInventory.js";
 import { describe } from "./migrationCandidate.mjs";
@@ -32,7 +33,7 @@ function attachments(raw){
 }
 export function liveCaseView(raw,workspace){
   const view=normalizeStoredCase(structuredClone(raw),{sequenceGroupMeta:workspace.sequenceGroupMeta?.[raw.id]||{}});
-  for(const type of ["incidents","evidence"]){
+  for(const type of ["incidents","evidence","documents"]){
     for(const row of view[type]){
       const stored=list(raw[type]).find(x=>x.id===row.id);
       if(!stored)continue;
@@ -54,8 +55,13 @@ export function validateLiveArgs(action,args){
   const p=args[0],keys=["caseId","recordType","recordId","baseRevision",...(action==="record"?["input"]:[])];
   if(!exact(p,keys)||!id(p.caseId)||!(p.recordId===null||id(p.recordId))||
      !Number.isSafeInteger(p.baseRevision)||p.baseRevision<1||!Object.hasOwn(liveRecordFields,p.recordType))fail("LIVE_REQUEST");
+  if(action==="stage"&&p.recordType==="parties")fail("LIVE_REQUEST");
   if(action!=="record")return;
   const input=p.input;
+  if(p.recordType==="documents"||p.recordType==="parties"){
+    validateSupplementalInput(p.recordType,input);
+    return;
+  }
   if(!plain(input)||Object.keys(input).some(k=>!liveRecordFields[p.recordType].includes(k))||
      !safeString(input.title,512)||!input.title.trim()||!Array.isArray(input.attachments)||input.attachments.length>1500||
      JSON.stringify(input).length>2*1024*1024)fail("LIVE_REQUEST");
@@ -69,14 +75,70 @@ export function validateLiveArgs(action,args){
     if(k==="physical"&&(!exact(v,["hasOriginal","location","notes"])||typeof v.hasOriginal!=="boolean"||!safeString(v.location,4096)||!safeString(v.notes)))fail("LIVE_REQUEST");
   }
 }
+const documentCategories=["legal","medical","financial","correspondence","other"];
+const partyEnums={entityType:PARTY_ENTITY_TYPES,status:PARTY_STATUSES,confidentiality:PARTY_CONFIDENTIALITY_LEVELS};
+function validateSupplementalInput(type,input){
+  const party=type==="parties",name=party?"displayName":"title";
+  if(!plain(input)||Object.keys(input).some(k=>!liveRecordFields[type].includes(k))||
+    !safeString(input[name],512)||!input[name].trim()||
+    JSON.stringify(input).length>2*1024*1024)fail("LIVE_REQUEST");
+  if(!party&&(!Array.isArray(input.attachments)||input.attachments.length>1500))fail("LIVE_REQUEST");
+  for(const [key,value] of Object.entries(input)){
+    if(key==="attachments")continue;
+    if(key==="contact"){
+      if(!plain(value)||Object.keys(value).some(k=>!["email","phone","website"].includes(k))||
+        Object.values(value).some(v=>!safeString(v,4096)))fail("LIVE_REQUEST");
+    }else if(["linkedRecordIds","linkedPartyIds","aliases","roles","tags"].includes(key)){
+      if(!linkList(value)||(key==="roles"&&value.some(role=>!PARTY_ROLES.includes(role))))fail("LIVE_REQUEST");
+    }else if(!safeString(value,key==="textContent"?1024*1024:64000))fail("LIVE_REQUEST");
+    if(party&&Object.hasOwn(partyEnums,key)&&!partyEnums[key].includes(value))fail("LIVE_REQUEST");
+  }
+}
+const tracking=record=>typeof record?.textContent==="string"&&record.textContent.includes("[TRACK RECORD]");
+function supplementalRecord(type,input,existing,view,targetId,now,added){
+  if(type==="documents"){
+    // Tracking records have their own structured-format workflow. A standard
+    // document edit must never turn one into another or rewrite its table.
+    if(tracking(existing)||tracking(input))fail("LIVE_TRACKING");
+    if((!view||!equal(input.category,view.category))&&Object.hasOwn(input,"category")&&!documentCategories.includes(input.category))fail("LIVE_REQUEST");
+    if((!view||!equal(input.documentDate,view.documentDate))&&Object.hasOwn(input,"documentDate")&&!validDate(input.documentDate))fail("LIVE_REQUEST");
+    const fields={...input};
+    if(!view||input.title!==view.title)fields.title=input.title.trim();
+    for(const key of ["attachments","sequenceGroup","sequenceGroupId"])delete fields[key];
+    const normalized=normalizeDocumentEntry({...view,...fields,id:targetId,createdAt:view?.createdAt||now,updatedAt:now,attachments:added.map(x=>x.attachment)});
+    if(!existing)return normalized;
+    const record={...existing};
+    for(const key of Object.keys(fields))if(!equal(view[key],fields[key])&&!equal(view[key],normalized[key]))record[key]=normalized[key];
+    if(added.length)record.attachments=[...list(existing.attachments),...added.map(x=>x.attachment)];
+    return record;
+  }
+  // The actual Party form only exposes email, phone and website; its roundtrip
+  // also splits comma-separated tags/aliases. Compare to the form projection,
+  // not the raw row, so an unrelated edit does not "repair" legacy values.
+  const baseline=view?formToPartyInput(partyToForm(view)):null;
+  const normalized=normalizeParty({...input,id:targetId,createdAt:view?.createdAt||now,updatedAt:now});
+  if(!existing)return normalized;
+  const record={...existing};
+  for(const key of Object.keys(input)){
+    if(key==="contact"){
+      for(const field of Object.keys(input.contact)){
+        if(equal(baseline.contact[field],input.contact[field])||equal(baseline.contact[field],normalized.contact[field]))continue;
+        if(existing.contact!=null&&!plain(existing.contact))fail("LIVE_REQUEST");
+        record.contact={...record.contact,[field]:normalized.contact[field]};
+      }
+    }else if(!equal(baseline[key],input[key])&&!equal(baseline[key],normalized[key]))record[key]=normalized[key];
+  }
+  return record;
+}
 function contextFor(session,p){
   const raw=session.snapshot.cases.find(x=>x.id===p.caseId);
   if(!raw||raw.revision!==p.baseRevision)fail("LIVE_STALE");
   // Existing PINs are a separate UI privacy feature. Until native per-case
   // authentication is wired, refuse mutations on any case with that lock.
   if(raw.privacyLock?.pin)fail("LIVE_PIN");
-  const existing=p.recordId===null?null:list(raw[p.recordType]).find(x=>x.id===p.recordId);
-  if(p.recordId!==null&&!existing)fail("LIVE_REQUEST");
+  const matching=p.recordId===null?[]:list(raw[p.recordType]).filter(x=>x?.id===p.recordId);
+  if(p.recordId!==null&&matching.length!==1)fail("LIVE_REQUEST");
+  const existing=matching[0]||null;
   const view=existing?liveCaseView(raw,session.snapshot.workspace)[p.recordType].find(x=>x.id===existing.id):null;
   if(existing&&!view)fail("LIVE_REQUEST");
   return {raw,existing,view};
@@ -115,14 +177,22 @@ export async function executeLiveRecord(session,draft,action,p){
   validateLiveArgs(action,action==="discard"?[]:[p]);
   if(action==="discard"){draft.clear();return {discarded:true};}
   const {raw,existing,view}=contextFor(session,p),type=p.recordType;
-  if(action==="stage")return {attachments:await draft.stage(p)};
+  if(action==="stage"){if(type==="documents"&&tracking(existing))fail("LIVE_TRACKING");return {attachments:await draft.stage(p)};}
   if(action!=="record")fail("LIVE_REQUEST");
-  const input=p.input,added=draft.reconcile(p,attachments(existing),input.attachments);
+  const input=p.input,added=type==="parties"?[]:draft.reconcile(p,attachments(existing),input.attachments);
   const targetId=existing?.id||randomUUID(),now=new Date().toISOString();
   validateLinks(raw,view,input,type,targetId);
   // Group/issue membership is a distinct workflow, not an ordinary record edit.
   for(const key of ["sequenceGroup","sequenceGroupId"]){
     if(Object.hasOwn(input,key)&&(input[key]||"")!==(view?.[key]||""))fail("LIVE_GROUP");
+  }
+  if(type==="documents"||type==="parties"){
+    if(!Array.isArray(raw[type])&&raw[type]!=null)fail("LIVE_REQUEST");
+    const record=supplementalRecord(type,input,existing,view,targetId,now,added);
+    if(existing&&equal(record,existing)){draft.clear();return {case:liveCaseView(raw,session.snapshot.workspace),recordId:targetId};}
+    if(existing){record.updatedAt=now;record.edited=true;}
+    const next={...raw,[type]:existing?list(raw[type]).map(x=>x.id===targetId?record:x):[...list(raw[type]),record],updatedAt:now};
+    return commitRecordChange(session,draft,raw,next,targetId,added);
   }
   const fields={...input};
   if(!view||fields.title!==view.title)fields.title=fields.title.trim();
@@ -157,6 +227,9 @@ export async function executeLiveRecord(session,draft,action,p){
   }
   const next={...raw,[type]:existing?list(raw[type]).map(x=>x.id===targetId?record:x):[record,...list(raw[type])],updatedAt:now};
   setReciprocal(raw,next,view,nextNormalized,type,now);
+  return commitRecordChange(session,draft,raw,next,targetId,added);
+}
+async function commitRecordChange(session,draft,raw,next,targetId,added){
   const before=session.snapshot;
   const cases=before.cases.map(x=>x.id===raw.id?next:x),images=added.map(x=>({...x.original,evidenceId:targetId}));
   const imageIds=[...before.images.map(([id])=>id),...images.map(x=>x.id)];

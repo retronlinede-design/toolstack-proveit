@@ -2253,6 +2253,7 @@ ${strategyFocus.join("\n") || "—"}`;
   }, [recordConversion, selectedCase]);
 
   function openRecordConversion(sourceType, record) {
+    if (desktopLive) return;
     if (!record?.id) return;
     const targetType = recordConversionOptions.find((type) => type !== sourceType) || "";
     setRecordConversion({
@@ -5981,6 +5982,7 @@ ${ungroupedSequenceText}
               <PartiesTab
                 parties={selectedCase.parties || []}
                 onSaveParty={saveParty}
+                preserveParties={desktopLive}
                 onDeleteParty={deleteParty}
               />
             )}
@@ -7060,6 +7062,7 @@ ${ungroupedSequenceText}
             {activeTab === "documents" && (
               <div className="space-y-6">
                 <DocumentsTab
+                  preserveOriginals={desktopLive}
                   documents={(selectedCase?.documents || []).filter((doc) => !isTrackingRecord(doc))}
                   expandedDocuments={expandedDocuments}
                   imageCache={imageCache}
@@ -7334,6 +7337,7 @@ ${ungroupedSequenceText}
 
             {activeTab === "records" && (
               <RecordsTab
+                readOnly={desktopLive}
                 caseItem={selectedCase}
                 trackingRecords={parsedTrackingRecords}
                 generatedLedgerEntries={derivedTrackingLedger}

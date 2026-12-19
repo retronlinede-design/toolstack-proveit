@@ -80,6 +80,10 @@ test("live renderer mode requires explicit trusted preload and sends only bounde
     await live.savePilotManagement("navigation",{});
     const result=await live.savePilotRecord({caseId:"test-case-0",baseRevision:1,recordType:"incidents",recordId:null,input:{title:"Actual title",attachments:[],dataUrl:"not allowed",id:"not authoritative",legacy:"not forwarded"}});
     assert.equal(result.revision,2);assert.deepEqual(written.input,{title:"Actual title",attachments:[]});
+    await live.savePilotRecord({caseId:"test-case-0",baseRevision:2,recordType:"documents",recordId:null,input:{title:"Actual document",attachments:[],documentDate:"2026-12-10",id:"not authoritative",basedOnEvidenceIds:["not enabled"],legacy:"not forwarded"}});
+    assert.deepEqual(written.input,{title:"Actual document",documentDate:"2026-12-10",attachments:[]});
+    await live.savePilotRecord({caseId:"test-case-0",baseRevision:2,recordType:"parties",recordId:null,input:{displayName:"Actual party",contact:{email:"generated@example.invalid",preferredMethod:"ignored",notes:"ignored"},address:{line1:"not exposed"},legacy:"not forwarded"}});
+    assert.deepEqual(written.input,{displayName:"Actual party",contact:{email:"generated@example.invalid"}});
     assert.deepEqual(await live.copyDesktopCaseContext({id:"test-case-0",revision:2,description:"not forwarded"}),{baseRevision:2});
     assert.deepEqual(copied,{caseId:"test-case-0",baseRevision:2});
     assert.deepEqual(await live.returnToSecureDashboard(),{cancelled:true});assert.equal(returned,1);
@@ -87,7 +91,7 @@ test("live renderer mode requires explicit trusted preload and sends only bounde
     await assert.rejects(live.copyDesktopCaseContext({id:"test-case-0",revision:2}),/not available/);
     await assert.rejects(live.returnToSecureDashboard(),/Close this window/);
     live.setDesktopReadOnly(false);
-    await assert.rejects(live.savePilotRecord({recordType:"strategy",input:{}}),/Only incident and evidence/);
+    await assert.rejects(live.savePilotRecord({recordType:"strategy",input:{}}),/not enabled in the encrypted desktop/);
     assert.throws(()=>live.initializeDesktopSnapshot({...snapshot,liveWorkspace:false}),/Live workspace/);
   }finally{globalThis.proveitFullApp=old;}
 });

@@ -102,7 +102,7 @@ async function start() {
     copyToClipboard: text => clipboard.writeText(text),
     chooseLiveFiles: async()=>{
       if(!viewer||viewer.isDestroyed()||stopping)return [];
-      const result=await dialog.showOpenDialog(viewer,{title:"Select original evidence files",properties:["openFile","multiSelections"],filters:[{name:"Supported evidence files",extensions:[...liveExtensions]}]});
+      const result=await dialog.showOpenDialog(viewer,{title:"Select original files",properties:["openFile","multiSelections"],filters:[{name:"Supported original files",extensions:[...liveExtensions]}]});
       return result.canceled?[]:result.filePaths;
     },
     chooseTestFiles: async ({directory}) => {

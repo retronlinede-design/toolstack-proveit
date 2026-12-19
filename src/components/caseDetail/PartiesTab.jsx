@@ -267,6 +267,7 @@ export default function PartiesTab({
   parties = [],
   onSaveParty,
   onDeleteParty,
+  preserveParties = false,
 }) {
   const [query, setQuery] = useState("");
   const [entityTypeFilter, setEntityTypeFilter] = useState(PARTY_FILTER_ALL);
@@ -400,7 +401,7 @@ export default function PartiesTab({
             const addressLines = getAddressLines(party.address);
             const title = party.displayName || "Untitled Party";
             return <RecordCardShell key={party.id} headingLevel={4} title={title} subtitle={party.legalName && party.legalName !== party.displayName ? party.legalName : undefined} expanded={expanded} className="case-file-party-card"
-              actions={<RecordActions className="case-file-party-actions flex shrink-0 gap-2" actions={[{ key: "edit", label: "Edit", onClick: () => openEditModal(party), "aria-label": `Edit party ${title}` }, { key: "delete", label: "Delete", variant: "danger", onClick: () => deleteParty(party), "aria-label": `Delete party ${title}` }]} />}
+              actions={<RecordActions className="case-file-party-actions flex shrink-0 gap-2" actions={[{ key: "edit", label: "Edit", onClick: () => openEditModal(party), "aria-label": `Edit party ${title}` }, { key: "delete", label: "Delete", variant: "danger", onClick: () => deleteParty(party), "aria-label": `Delete party ${title}` }].filter(action => !preserveParties || action.key !== "delete")} />}
               badges={<><RecordBadge variant="type" className="uppercase tracking-wider">{getPartyEntityTypeLabel(party.entityType)}</RecordBadge><RecordBadge variant={getPartyStatusBadgeVariant(party.status)} className="uppercase tracking-wider">{getPartyStatusLabel(party.status)}</RecordBadge>{party.confidentiality && party.confidentiality !== "normal" && <RecordBadge variant="restricted" className="uppercase tracking-wider">{getPartyConfidentialityLabel(party.confidentiality)}</RecordBadge>}{(party.roles || []).map((role) => <Chip key={role} tone="role">{getPartyRoleLabel(role)}</Chip>)}</>}
             >
               {!expanded && party.relationshipToCase && <p className="case-file-party-preview">{party.relationshipToCase}</p>}
