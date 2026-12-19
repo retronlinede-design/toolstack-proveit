@@ -20,3 +20,15 @@ test("Manage Folders uses the shared dialog dismissal and initial-focus contract
   assert.match(app, /onRequestClose=\{\(\) => setFolderModalOpen\(false\)\}/);
   assert.match(app, /dismissOnBackdrop=\{false\}/);
 });
+
+test("live desktop folder controls expose direct create and rename with explicit save and cancel", () => {
+  const component = app.slice(app.indexOf("function DesktopFolderNameDialog"), app.indexOf("export default function ProveItApp"));
+  assert.match(app, /desktopLive \? "New folder" : "Manage Folders"/);
+  assert.match(app, /aria-label=\{`Rename folder \$\{folder.name\}\x60\}/);
+  assert.match(app, /folderModalOpen && !desktopLive/);
+  assert.match(component, /type="submit" form="desktop-folder-name-form"/);
+  assert.match(component, /onClick=\{dismiss\} disabled=\{busy\}>Cancel/);
+  assert.match(component, /await onSave\(folder, trimmed\);\s+onDismiss\(\);/);
+  assert.match(component, /role="alert"/);
+  assert.doesNotMatch(component, /onBlur/);
+});

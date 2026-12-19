@@ -795,6 +795,47 @@ function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss, renam
   );
 }
 
+function DesktopFolderNameDialog({ folder, onSave, onDismiss }) {
+  const nameInput = useRef(null);
+  const saving = useRef(false);
+  const [name, setName] = useState(folder?.name || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const dismiss = () => { if (!saving.current) onDismiss(); };
+  const submit = async (event) => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed || saving.current) return;
+    saving.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await onSave(folder, trimmed);
+      onDismiss();
+    } catch (saveError) {
+      setError(saveError.message || "Could not save this folder.");
+      saving.current = false;
+      setBusy(false);
+    }
+  };
+  return <DialogShell
+    title={folder ? "Rename folder" : "New folder"}
+    width="compact"
+    initialFocusRef={nameInput}
+    onRequestClose={dismiss}
+    footer={<div className="flex justify-end gap-2">
+      <button type="button" className="proveit-record-secondary-action" onClick={dismiss} disabled={busy}>Cancel</button>
+      <button type="submit" form="desktop-folder-name-form" className="proveit-record-primary-action" disabled={busy || !name.trim()}>{busy ? "Saving…" : folder ? "Save" : "Create folder"}</button>
+    </div>}
+  >
+    <form id="desktop-folder-name-form" onSubmit={submit}>
+      <label htmlFor="desktop-folder-name" className="mb-1.5 block text-sm font-medium">Folder name</label>
+      <input id="desktop-folder-name" ref={nameInput} value={name} onChange={event => setName(event.target.value)} maxLength={240} disabled={busy} className="proveit-case-editor-input" />
+      {error && <p role="alert" className="mt-2 text-sm text-red-200">{error}</p>}
+    </form>
+  </DialogShell>;
+}
+
 export default function ProveItApp() {
   const [cases, setCases] = useState([]);
   const [loadingCases, setLoadingCases] = useState(true);
@@ -805,6 +846,7 @@ export default function ProveItApp() {
   const [caseFolders, setCaseFolders] = useState(() => readCaseFolders());
   const [activeFolderId, setActiveFolderId] = useState(desktopPilot ? "all" : null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [desktopFolderEditor, setDesktopFolderEditor] = useState(null);
   const [folderNameInput, setFolderNameInput] = useState("");
   const folderNameInputRef = useRef(null);
   const [folderMenuId, setFolderMenuId] = useState(null);
@@ -2526,15 +2568,22 @@ export default function ProveItApp() {
       }
     : undefined;
 
+  const saveDesktopFolderName = async (folder, name) => {
+    const { workspace } = await savePilotManagement("folder", {
+      folderId: folder?.id || null, expectedName: folder?.name ?? null, input: { name },
+    });
+    setCaseFolders(workspace.folders.map(normalizeCaseFolder).filter(Boolean));
+    showAppNotice("success", folder ? "Folder renamed." : "Folder created.");
+  };
+
   const createFolder = async () => {
     if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     const name = folderNameInput.trim();
     if (!name) return;
     if (desktopPilot) {
       try {
-        const {workspace} = await savePilotManagement("folder", desktopLive ? {folderId:null,expectedName:null,input:{name}} : {folderId:null,input:{name,description:"",color:""}});
-        setCaseFolders(desktopLive ? workspace.folders.map(normalizeCaseFolder).filter(Boolean) : workspace.folders); setFolderNameInput("");
-        if (desktopLive) showAppNotice("success", "Folder created.");
+        const {workspace} = await savePilotManagement("folder", {folderId:null,input:{name,description:"",color:""}});
+        setCaseFolders(workspace.folders); setFolderNameInput("");
       } catch (error) { showAppNotice("error",error.message || "Could not create folder."); }
       return;
     }
@@ -2560,9 +2609,8 @@ export default function ProveItApp() {
       if (!current) return;
       const input = patch;
       try {
-        const {workspace} = await savePilotManagement("folder",desktopLive ? {folderId,expectedName:current.name,input:{name:input.name}} : {folderId,input});
-        setCaseFolders(desktopLive ? workspace.folders.map(normalizeCaseFolder).filter(Boolean) : workspace.folders);
-        if (desktopLive) showAppNotice("success", "Folder renamed.");
+        const {workspace} = await savePilotManagement("folder",{folderId,input});
+        setCaseFolders(workspace.folders);
       } catch (error) { showAppNotice("error",error.message || "Could not update folder."); }
       return;
     }
@@ -3784,11 +3832,11 @@ const handleRecordFiles = async (event) => {
         </div>
         {!desktopReadOnly && <button
           type="button"
-          onClick={() => setFolderModalOpen(true)}
+          onClick={() => desktopLive ? setDesktopFolderEditor({ folder: null }) : setFolderModalOpen(true)}
           className="case-dashboard-secondary-action inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-semibold text-neutral-800 shadow-sm transition-colors hover:bg-neutral-100"
         >
-          <Settings className="h-4 w-4" />
-          Manage Folders
+          {desktopLive ? <Plus className="h-4 w-4" /> : <Settings className="h-4 w-4" />}
+          {desktopLive ? "New folder" : "Manage Folders"}
         </button>}
       </div>
 
@@ -3843,7 +3891,7 @@ const handleRecordFiles = async (event) => {
         </div>
         {caseFolders.length === 0 ? (
           <div className="mt-3 rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
-            {desktopLive ? "No custom folders." : "Create folders to organize your cases. New cases remain in Inbox until assigned."}
+            {desktopLive ? "No custom folders. Use New folder to add one." : "Create folders to organize your cases. New cases remain in Inbox until assigned."}
           </div>
         ) : (
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -3851,8 +3899,8 @@ const handleRecordFiles = async (event) => {
           const isActive = activeFolderId === folder.id;
           const FolderIcon = isActive ? FolderOpen : Folder;
           return (
+          <div key={folder.id} className={desktopLive ? "relative" : "contents"}>
           <div
-            key={folder.id}
             role="button"
             tabIndex={0}
             onClick={() => toggleFolderView(folder.id)}
@@ -3862,7 +3910,7 @@ const handleRecordFiles = async (event) => {
                 toggleFolderView(folder.id);
               }
             }}
-            className={`case-folder-card min-w-0 rounded-xl border p-3.5 text-left transition-colors ${folderMenuId === folder.id ? "relative z-20" : ""} ${
+            className={`case-folder-card min-w-0 rounded-xl border p-3.5 text-left transition-colors ${desktopLive && !desktopReadOnly ? "h-full pb-12" : ""} ${folderMenuId === folder.id ? "relative z-20" : ""} ${
               isActive
                 ? "case-folder-card-active"
                 : "border-neutral-200 bg-neutral-50 hover:border-neutral-300 hover:bg-white"
@@ -3933,6 +3981,13 @@ const handleRecordFiles = async (event) => {
                 </div>}
               </div>
             </div>
+          </div>
+          {desktopLive && !desktopReadOnly && <button type="button"
+            aria-label={`Rename folder ${folder.name}`}
+            onClick={() => setDesktopFolderEditor({ folder })}
+            className="absolute bottom-3 right-3 rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-700 hover:bg-neutral-100">
+            Rename
+          </button>}
           </div>
           );
             })}
@@ -4937,7 +4992,9 @@ const handleRecordFiles = async (event) => {
           </div>
         </DialogShell>
       ) : null}
-      {folderModalOpen ? (
+      {desktopFolderEditor && desktopLive && !desktopReadOnly && <DesktopFolderNameDialog
+        folder={desktopFolderEditor.folder} onSave={saveDesktopFolderName} onDismiss={() => setDesktopFolderEditor(null)} />}
+      {folderModalOpen && !desktopLive ? (
         <DialogShell
           title="Manage Folders"
           description="Create folders and organize cases without changing case contents."
@@ -4975,7 +5032,6 @@ const handleRecordFiles = async (event) => {
 
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-neutral-900">Folders</h3>
-                {desktopLive && <p className="text-xs text-neutral-600">To rename a folder, edit its name and press Enter.</p>}
                 {caseFolders.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                     No custom folders yet.
@@ -4992,7 +5048,6 @@ const handleRecordFiles = async (event) => {
                             value={desktopPilot ? undefined : folder.name}
                             defaultValue={desktopPilot ? folder.name : undefined}
                             onBlur={desktopPilot ? event => { if (event.target.value !== folder.name) updateFolder(folder.id, { name: event.target.value }); } : undefined}
-                            onKeyDown={desktopLive ? event => { if (event.key === "Enter") event.currentTarget.blur(); } : undefined}
                             onChange={desktopPilot ? undefined : event => updateFolder(folder.id, { name: event.target.value })}
                             className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-colors focus:border-lime-500"
                           />

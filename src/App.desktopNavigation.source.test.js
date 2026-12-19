@@ -17,7 +17,7 @@ test("live desktop retains a single case-navigation entry and an explicit secure
 });
 test("live desktop enables safe organization but keeps destructive actions hidden",()=>{
   assert.match(app,/\{!desktopReadOnly && <div className="proveit-sidebar-new-case-wrap"/);
-  assert.match(app,/\{!desktopReadOnly && <button\s+type="button"\s+onClick=\{\(\) => setFolderModalOpen\(true\)\}/);
+  assert.match(app,/\{!desktopReadOnly && <button\s+type="button"\s+onClick=\{\(\) => desktopLive \? setDesktopFolderEditor\(\{ folder: null \}\) : setFolderModalOpen\(true\)\}/);
   assert.match(app,/\{!desktopLive && <div className="relative mt-2.5 flex justify-end"/);
   assert.match(app,/\{!desktopLive && <button\s+onClick=\{\(e\) => \{ e.stopPropagation\(\); handleDeleteCase\(c.id\)/);
   assert.match(app,/!desktopReadOnly && !c.privacyLock\?\.pin.*<label/);
