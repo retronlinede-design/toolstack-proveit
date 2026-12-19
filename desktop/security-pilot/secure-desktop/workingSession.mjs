@@ -1,6 +1,7 @@
 // Fixed 10A dashboard operations for a real working copy. A later renderer
 // can use different narrowly validated record commands; no generic save IPC.
 import { createWorkingCopy,workingPaths,openWorkingCopy,closeWorkingCopy,saveWorkingValidation,checkpointWorkingCopy,workingSummary,workingReadView,workingErrors,isLiveWorking,verifyWorkingBackup } from "./workingWorkspace.mjs";
+import { executeLiveOrganization } from "./liveOrganization.mjs";
 import { createLiveDraft } from "./liveAttachments.mjs";
 import { executeLiveRecord,validateLiveArgs } from "./liveRecords.mjs";
 import { prepareLiveDelta,commitLiveDelta,validateLiveDeltaArgs,DELTA_FIELDS } from "./liveDelta.mjs";
@@ -122,6 +123,11 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
         return await commitLiveDelta(session,previous);
       }
       approval=undefined;
+      if(action==="organize"){
+        const result=await executeLiveOrganization(session,...args);
+        draft.clear();
+        return result;
+      }
       return await executeLiveRecord(session,draft,action,...args);
     }
     catch(error){if(error.code==="LIVE_UNCERTAIN")lock();throw error;}

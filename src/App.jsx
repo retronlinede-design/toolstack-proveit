@@ -707,7 +707,7 @@ function getNewImageIdsForCaseUpdate(previousCase, nextCase) {
   return [...nextIds].filter((imageId) => !previousIds.has(imageId));
 }
 
-function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss }) {
+function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss, renameOnly = false }) {
   const caseNameInputRef = useRef(null);
   const initialFormFingerprintRef = useRef(JSON.stringify(form));
   const [discardPromptOpen, setDiscardPromptOpen] = useState(false);
@@ -738,8 +738,8 @@ function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss }) {
 
   return (
     <DialogShell
-      title={isEditing ? "Edit case" : "Create case"}
-      description="Set the case name, description, category, and optional working notes. You can revise these later."
+      title={renameOnly ? "Rename case" : isEditing ? "Edit case" : "Create case"}
+      description={renameOnly ? "Change the name without changing any case records." : "Set the case name, description, category, and optional working notes."}
       width="compact"
       onRequestClose={requestClose}
       dismissOnBackdrop={false}
@@ -756,13 +756,13 @@ function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss }) {
               <label htmlFor="case-editor-name" className="mb-1.5 block text-sm font-medium text-slate-100">Case name</label>
               <input id="case-editor-name" ref={caseNameInputRef} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="Case name" className="proveit-case-editor-input" />
             </div>
-            <div>
+            {!renameOnly && <div>
               <label htmlFor="case-editor-description" className="mb-1.5 block text-sm font-medium text-slate-100">Description</label>
               <textarea id="case-editor-description" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} placeholder="Briefly describe the case" className="proveit-case-editor-input min-h-20 resize-y" rows={3} />
-            </div>
+            </div>}
           </div>
         </section>
-        <section aria-labelledby="case-editor-classification" className="border-t border-slate-700/80 pt-5">
+        {!renameOnly && <><section aria-labelledby="case-editor-classification" className="border-t border-slate-700/80 pt-5">
           <h3 id="case-editor-classification" className="text-sm font-semibold text-slate-100">Classification</h3>
           <div className="mt-4 space-y-4">
             <div>
@@ -789,7 +789,7 @@ function CaseEditorDialog({ editingCase, form, setForm, onSave, onDismiss }) {
           <p className="mt-1 text-sm leading-5 text-slate-300">Optional notes for the case owner. They do not replace structured records.</p>
           <label htmlFor="case-editor-notes-field" className="sr-only">Working notes</label>
           <textarea id="case-editor-notes-field" value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="Optional notes" className="proveit-case-editor-input mt-4 min-h-28 resize-y" rows={5} />
-        </section>
+        </section></>}
       </div>
     </DialogShell>
   );
@@ -2532,8 +2532,9 @@ export default function ProveItApp() {
     if (!name) return;
     if (desktopPilot) {
       try {
-        const {workspace} = await savePilotManagement("folder", {folderId:null,input:{name,description:"",color:""}});
-        setCaseFolders(workspace.folders); setFolderNameInput("");
+        const {workspace} = await savePilotManagement("folder", desktopLive ? {folderId:null,expectedName:null,input:{name}} : {folderId:null,input:{name,description:"",color:""}});
+        setCaseFolders(desktopLive ? workspace.folders.map(normalizeCaseFolder).filter(Boolean) : workspace.folders); setFolderNameInput("");
+        if (desktopLive) showAppNotice("success", "Folder created.");
       } catch (error) { showAppNotice("error",error.message || "Could not create folder."); }
       return;
     }
@@ -2559,8 +2560,9 @@ export default function ProveItApp() {
       if (!current) return;
       const input = patch;
       try {
-        const {workspace} = await savePilotManagement("folder",{folderId,input});
-        setCaseFolders(workspace.folders);
+        const {workspace} = await savePilotManagement("folder",desktopLive ? {folderId,expectedName:current.name,input:{name:input.name}} : {folderId,input});
+        setCaseFolders(desktopLive ? workspace.folders.map(normalizeCaseFolder).filter(Boolean) : workspace.folders);
+        if (desktopLive) showAppNotice("success", "Folder renamed.");
       } catch (error) { showAppNotice("error",error.message || "Could not update folder."); }
       return;
     }
@@ -2612,6 +2614,7 @@ export default function ProveItApp() {
       try {
         const {case: saved} = await savePilotManagement("assignFolder",{caseId:caseItem.id,baseRevision:caseItem.revision,folderId:normalizedFolderId});
         setCases(prev => prev.map(c => c.id === saved.id ? saved : c));
+        if (desktopLive) showAppNotice("success", "Case moved.");
       } catch (error) { showAppNotice("error",error.message || "Could not move case."); }
       return;
     }
@@ -3269,7 +3272,7 @@ export default function ProveItApp() {
       try {
         const {case: saved} = await savePilotManagement("case", {
           caseId: editingCase?.id || null, baseRevision: editingCase?.revision || null,
-          input: {name: form.name, category: normalizeCategory(form.category === "custom" ? form.customCategory : form.category), notes: form.notes || "", description: form.description || ""},
+          input: desktopLive && editingCase ? {name:form.name} : {name: form.name, category: normalizeCategory(form.category === "custom" ? form.customCategory : form.category), notes: form.notes || "", description: form.description || ""},
         });
         setCases(prev => editingCase ? prev.map(c => c.id === saved.id ? saved : c) : [saved, ...prev]);
         if (!editingCase) { setSelectedCaseId(saved.id); setActiveTab("overview"); }
@@ -3378,13 +3381,14 @@ export default function ProveItApp() {
   };
 
   const openCreateCaseModal = () => {
-    if (desktopReadOnly || desktopLive) { showAppNotice("warning", "New cases are not enabled in this desktop release."); return; }
+    if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
     setEditingCase(null);
     setForm({ name: "", category: "general", customCategory: "", notes: "", description: "" });
     setShowCreate(true);
   };
 
   const openEditCaseModal = (caseItem) => {
+    if (desktopReadOnly || (desktopLive && caseItem?.privacyLock?.pin)) return;
     setEditingCase(caseItem);
     setForm({
       name: caseItem.name,
@@ -3778,7 +3782,7 @@ const handleRecordFiles = async (event) => {
             Choose a folder to browse cases. Folders organize local cases without changing case content.
           </p>
         </div>
-        {!desktopLive && <button
+        {!desktopReadOnly && <button
           type="button"
           onClick={() => setFolderModalOpen(true)}
           className="case-dashboard-secondary-action inline-flex items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm font-semibold text-neutral-800 shadow-sm transition-colors hover:bg-neutral-100"
@@ -4129,7 +4133,7 @@ const handleRecordFiles = async (event) => {
                 </div>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2 self-start lg:max-w-xs lg:justify-end">
-                  {!desktopLive && <label
+                  {(!desktopLive || (!desktopReadOnly && !c.privacyLock?.pin)) && <label
                     onClick={(e) => e.stopPropagation()}
                     className="flex min-w-[8.5rem] items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1 text-[11px] font-bold text-neutral-600"
                   >
@@ -4370,12 +4374,12 @@ const handleRecordFiles = async (event) => {
           </div>
           <button type="button" onClick={() => setSidebarCollapsedPreference(!sidebarCollapsed)} className="proveit-sidebar-collapse" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"}>{sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}</button>
         </div>
-        {!desktopLive && <div className="proveit-sidebar-new-case-wrap">
+        {!desktopReadOnly && <div className="proveit-sidebar-new-case-wrap">
           <button
             type="button"
             title={sidebarCollapsed ? "New Case" : undefined}
             aria-label="New Case"
-            disabled={desktopReadOnly || desktopLive || (desktopPilot && (loadingCases || caseLoadError))}
+            disabled={desktopReadOnly || (desktopPilot && (loadingCases || caseLoadError))}
             onClick={() => { openCreateCaseModal(); setMobileSidebarOpen(false); }}
             className="proveit-sidebar-new-case"
           >
@@ -4971,6 +4975,7 @@ const handleRecordFiles = async (event) => {
 
               <section className="space-y-3">
                 <h3 className="text-sm font-bold text-neutral-900">Folders</h3>
+                {desktopLive && <p className="text-xs text-neutral-600">To rename a folder, edit its name and press Enter.</p>}
                 {caseFolders.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-4 text-sm text-neutral-600">
                     No custom folders yet.
@@ -4987,11 +4992,12 @@ const handleRecordFiles = async (event) => {
                             value={desktopPilot ? undefined : folder.name}
                             defaultValue={desktopPilot ? folder.name : undefined}
                             onBlur={desktopPilot ? event => { if (event.target.value !== folder.name) updateFolder(folder.id, { name: event.target.value }); } : undefined}
+                            onKeyDown={desktopLive ? event => { if (event.key === "Enter") event.currentTarget.blur(); } : undefined}
                             onChange={desktopPilot ? undefined : event => updateFolder(folder.id, { name: event.target.value })}
                             className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-colors focus:border-lime-500"
                           />
                         </label>
-                        <label>
+                        {!desktopLive && <><label>
                           <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-neutral-500">Color</span>
                           <input
                             type="color"
@@ -5007,9 +5013,9 @@ const handleRecordFiles = async (event) => {
                         >
                           <Trash2 className="h-4 w-4" />
                           Delete
-                        </button>
+                        </button></>}
                       </div>
-                      <label className="mt-3 block">
+                      {!desktopLive && <label className="mt-3 block">
                         <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-neutral-500">Description</span>
                         <textarea
                           key={desktopPilot ? folder.description : undefined}
@@ -5021,7 +5027,7 @@ const handleRecordFiles = async (event) => {
                           placeholder="Optional short description"
                           className="w-full resize-y rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-800 outline-none transition-colors focus:border-lime-500"
                         />
-                      </label>
+                      </label>}
                       <div className="mt-2 text-xs text-neutral-500">
                         {getFolderCaseCount(folder.id)} case{getFolderCaseCount(folder.id) === 1 ? "" : "s"} assigned
                       </div>
@@ -5593,6 +5599,7 @@ const handleRecordFiles = async (event) => {
           <CaseEditorDialog
             key={editingCase ? `edit:${editingCase.id}` : "new"}
             editingCase={editingCase}
+            renameOnly={desktopLive && !!editingCase}
             form={form}
             setForm={setForm}
             onSave={handleSaveCase}

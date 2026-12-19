@@ -259,7 +259,8 @@ test("live workspace: actual record form intents, byte-exact originals, reciproc
     const event={sender:contents,senderFrame:frame};
     remove=installLiveHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,ctl,async()=>{returnRequests++;return {cancelled:true};});
     const invoke=(action,...args)=>handlers.get(LIVE_PREFIX+action)(event,...args);
-    assert.equal(handlers.size,10);assert.equal((await handlers.get(LIVE_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
+    assert.deepEqual([...handlers.keys()].sort(),["snapshot","original","stage","record","discard","copyContext","previewDelta","applyDelta","discardDelta","organize","returnToDashboard"].map(action=>LIVE_PREFIX+action).sort());
+    assert.equal((await handlers.get(LIVE_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
     let snapshot=await invoke("snapshot");assert.equal(snapshot.liveWorkspace,true);assert.equal(snapshot.readOnly,false);
     const initial=snapshot.cases.find(x=>x.id==="private-case-a"),other=snapshot.cases.find(x=>x.id==="private-case-b");
     const copyRequest={caseId:initial.id,baseRevision:initial.revision};
@@ -612,4 +613,54 @@ test("live manual Ledger editing recomputes amounts, preserves hidden values, an
     assert.deepEqual(added.linkedRecordIds,["tracking"]);
     assert.equal(raw.ledger.find(x=>x.id===tracked.id).paidAmount,15);
   }finally{await ctl?.close();work.closeWorkingCopy(reopened);rmSync(root,{recursive:true,force:true});}
+});
+
+test("live case and folder organization creates and moves without changing existing contents or originals",{skip:!work},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-organize-"));
+  let ctl,reopened,remove;
+  try{
+    const f=await setup(root,false,true);
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>f.created.backupPath,
+      chooseDestination:async()=>f.working});
+    const made=await ctl.execute("createLiveWorkingPassword",password),workingPath=made.working.workspacePath;
+    await ctl.execute("unlockWorkingPassword",password);
+    const {installLiveHandlers,LIVE_PREFIX}=await import("./fullAppSecurity.mjs"),{CASE_URL}=await import("./caseViewSecurity.mjs");
+    const handlers=new Map(),frame={url:CASE_URL,parent:null},contents={mainFrame:frame,isDestroyed:()=>false};
+    const event={sender:contents,senderFrame:frame};
+    remove=installLiveHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,ctl);
+    const invoke=(action,...args)=>handlers.get(LIVE_PREFIX+action)(event,...args);
+    const organize=(...args)=>invoke("organize",...args);
+    const initial=await invoke("snapshot"),a=initial.cases.find(x=>x.id==="private-case-a"),b=initial.cases.find(x=>x.id==="private-case-b");
+    assert.equal((await organize("deleteCase",{caseId:a.id})).code,"LIVE_REQUEST");
+    assert.equal((await handlers.get(LIVE_PREFIX+"organize")({sender:{},senderFrame:frame},"case",{})).code,"REJECTED_SENDER");
+    assert.equal((await organize("case",{caseId:a.id,baseRevision:a.revision,input:{name:"A",incidents:[]}})).code,"LIVE_REQUEST");
+    assert.equal((await organize("case",{caseId:b.id,baseRevision:b.revision,input:{name:"A"}})).code,"LIVE_PIN");
+    assert.equal((await organize("assignFolder",{caseId:a.id,baseRevision:a.revision,folderId:"absent"})).code,"LIVE_FOLDER");
+    const createdFolder=await organize("folder",{folderId:null,expectedName:null,input:{name:" Test Folder "}});
+    assert.equal(createdFolder.error,undefined,JSON.stringify(createdFolder));const folder=createdFolder.workspace.folders.find(f=>f.name==="Test Folder");
+    assert.equal((await organize("folder",{folderId:null,expectedName:null,input:{name:"test folder"}})).code,"LIVE_FOLDER_NAME");
+    assert.equal((await organize("folder",{folderId:folder.id,expectedName:"wrong",input:{name:"Renamed"}})).code,"LIVE_STALE");
+    const renamedFolder=await organize("folder",{folderId:folder.id,expectedName:folder.name,input:{name:"Renamed Folder"}});
+    assert.equal(renamedFolder.workspace.folders.find(f=>f.id===folder.id).name,"Renamed Folder");
+    const created=await organize("case",{caseId:null,baseRevision:null,input:{name:"Generated new case",category:"work",notes:"Notes",description:"Description"}});
+    assert.equal(created.error,undefined,JSON.stringify(created));assert.equal(created.case.revision,1);assert.equal(created.case.folderId,null);
+    const renamed=await organize("case",{caseId:a.id,baseRevision:a.revision,input:{name:"Renamed existing case"}});
+    assert.equal(renamed.error,undefined,JSON.stringify(renamed));assert.equal(renamed.case.name,"Renamed existing case");
+    assert.equal((await organize("assignFolder",{caseId:a.id,baseRevision:a.revision,folderId:folder.id})).code,"LIVE_STALE");
+    const moved=await organize("assignFolder",{caseId:a.id,baseRevision:renamed.case.revision,folderId:folder.id});
+    assert.equal(moved.case.folderId,folder.id);
+    const back=await organize("assignFolder",{caseId:a.id,baseRevision:moved.case.revision,folderId:null});
+    assert.equal(back.case.folderId,null);
+    const newMoved=await organize("assignFolder",{caseId:created.case.id,baseRevision:created.case.revision,folderId:folder.id});
+    assert.equal(newMoved.case.folderId,folder.id);
+    const final=await invoke("snapshot");assert.deepEqual(final.images,initial.images);assert.deepEqual(final.cases.find(x=>x.id===b.id),b);
+    assert.deepEqual(back.case.incidents,a.incidents);assert.deepEqual(back.case.documents,a.documents);
+    remove();remove=undefined;await ctl.close();ctl=undefined;
+    reopened=await work.openWorkingCopy(workingPath,{password});
+    const raw=reopened.snapshot.cases.find(c=>c.id===a.id);
+    assert.deepEqual(raw.legacyCustomField,{notes:"Retain exactly"});assert.equal(raw.name,"Renamed existing case");
+    assert.equal(raw.folderId,null);
+    assert.equal(reopened.snapshot.cases.find(c=>c.id===created.case.id).folderId,folder.id);
+    assert.equal(reopened.snapshot.workspace.folders.find(f=>f.id===folder.id).name,"Renamed Folder");
+  }finally{remove?.();await ctl?.close();work.closeWorkingCopy(reopened);rmSync(root,{recursive:true,force:true});}
 });

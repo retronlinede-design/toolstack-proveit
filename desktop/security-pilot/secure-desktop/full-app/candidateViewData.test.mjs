@@ -67,8 +67,9 @@ test("an independently imported renderer runtime recognizes the trusted candidat
 test("live renderer mode requires explicit trusted preload and sends only bounded record fields",async()=>{
   const old=globalThis.proveitFullApp;
   const snapshot={...fixture(),readOnly:false,liveWorkspace:true};
-  let written,copied,returned=0;
+  let written,organized,copied,returned=0;
   globalThis.proveitFullApp={liveWorkspace:true,snapshot:async()=>freeze(snapshot),record:async request=>{written=request;return {case:{id:"test-case-0",revision:2}};},
+    organize:async (action,payload)=>{organized={action,payload};return {case:{id:"test-case-0",revision:2}};},
     copyContext:async request=>{copied=request;return {baseRevision:request.baseRevision};},
     returnToDashboard:async()=>{returned++;return {cancelled:true};}};
   try{
@@ -76,7 +77,10 @@ test("live renderer mode requires explicit trusted preload and sends only bounde
     assert.equal(live.desktopLive,true);assert.equal(live.desktopReadOnly,false);
     live.initializeDesktopSnapshot(snapshot);
     assert.equal((await live.readPilotWorkspace()).cases.length,10);
-    await assert.rejects(live.savePilotManagement("case",{}),/not enabled/);
+    await assert.rejects(live.savePilotManagement("deleteCase",{}),/not enabled/);
+    const rename={caseId:"test-case-0",baseRevision:1,input:{name:"New case name"}};
+    await live.savePilotManagement("case",rename);
+    assert.deepEqual(organized,{action:"case",payload:rename});
     await live.savePilotManagement("navigation",{});
     const result=await live.savePilotRecord({caseId:"test-case-0",baseRevision:1,recordType:"incidents",recordId:null,input:{title:"Actual title",attachments:[],dataUrl:"not allowed",id:"not authoritative",legacy:"not forwarded"}});
     assert.equal(result.revision,2);assert.deepEqual(written.input,{title:"Actual title",attachments:[]});

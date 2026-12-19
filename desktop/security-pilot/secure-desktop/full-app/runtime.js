@@ -51,7 +51,14 @@ export async function readDiagnosticImages() {
 }
 export async function stagePilotAttachments(context) { if(desktopReadOnly)throw new Error("Read-only workspace. No changes were saved."); return (await invoke("stage",context)).attachments; }
 export async function discardPilotAttachments() { if(!desktopReadOnly)await invoke("discard"); }
-export async function savePilotManagement(action,payload) { if(desktopReadOnly||desktopLive){if(action==="navigation")return {};throw new Error(desktopReadOnly?"Read-only workspace. No changes were saved.":"This operation is not enabled. No changes were saved.");}return invoke(action,payload); }
+export async function savePilotManagement(action,payload) {
+  if(desktopReadOnly){if(action==="navigation")return {};throw new Error("Read-only workspace. No changes were saved.");}
+  if(!desktopLive)return invoke(action,payload);
+  if(action==="navigation")return {};
+  if(!["case","folder","assignFolder"].includes(action))throw new Error("This operation is not enabled. No changes were saved.");
+  return invoke("organize",action,payload);
+}
+
 export async function savePilotRecord(request) { if(desktopReadOnly)throw new Error("Read-only workspace. No changes were saved.");return (await invoke("record", desktopLive?{...request,input:liveRecordInput(request.recordType,request.input)}:request)).case; }
 
 export async function readBrowserDatabaseDiagnostics() { throw new Error("Browser diagnostics are unavailable in the encrypted desktop."); }

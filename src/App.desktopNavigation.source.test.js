@@ -15,12 +15,14 @@ test("live desktop retains a single case-navigation entry and an explicit secure
   assert.match(app,/!desktopPilot && settingsOpen/);
   assert.match(app,/!desktopPilot && storageDiagnosticsOpen/);
 });
-test("unsupported case and folder management entry points are hidden only in live desktop mode",()=>{
-  assert.match(app,/\{!desktopLive && <div className="proveit-sidebar-new-case-wrap"/);
-  assert.match(app,/\{!desktopLive && <button\s+type="button"\s+onClick=\{\(\) => setFolderModalOpen\(true\)\}/);
+test("live desktop enables safe organization but keeps destructive actions hidden",()=>{
+  assert.match(app,/\{!desktopReadOnly && <div className="proveit-sidebar-new-case-wrap"/);
+  assert.match(app,/\{!desktopReadOnly && <button\s+type="button"\s+onClick=\{\(\) => setFolderModalOpen\(true\)\}/);
   assert.match(app,/\{!desktopLive && <div className="relative mt-2.5 flex justify-end"/);
   assert.match(app,/\{!desktopLive && <button\s+onClick=\{\(e\) => \{ e.stopPropagation\(\); handleDeleteCase\(c.id\)/);
-  assert.match(app,/\{!desktopLive && <label\s+onClick=\{\(e\) => e.stopPropagation\(\)\}/);
+  assert.match(app,/!desktopReadOnly && !c.privacyLock\?\.pin.*<label/);
+  assert.match(app,/renameOnly=\{desktopLive && !!editingCase\}/);
+  assert.match(detail,/desktopLive \? "Rename" : "Edit"/);
 });
 test("live case header removes duplicate and obsolete menus but retains review navigation",()=>{
   assert.match(detail,/!desktopLive && shouldShowFloatingWorkspaceMenu\(/);

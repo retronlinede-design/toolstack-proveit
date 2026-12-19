@@ -1,4 +1,4 @@
-import { desktopLive } from "../platform/runtime.js";
+import { desktopLive, desktopReadOnly } from "../platform/runtime.js";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { ArrowUp, BookOpen, Briefcase, ChevronDown, ChevronRight, Download, FileText, GripVertical, Network, Search, ShieldCheck, Tags, Target, Users, Waypoints } from "lucide-react";
 import proveItHeaderLogo from "../assets/proveitheader.png";
@@ -4759,15 +4759,15 @@ ${ungroupedSequenceText}
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <h2 className="min-w-0 text-2xl font-semibold leading-tight text-neutral-950 sm:text-3xl">{selectedCase.name}</h2>
             {selectedCase.status && <span className="case-file-status rounded-full px-2.5 py-1 text-[11px] font-semibold">{selectedCase.status}</span>}
-            {!desktopLive && <><button onClick={() => openEditCaseModal(selectedCase)} className="case-file-header-action rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 transition-colors">
-              Edit
-            </button>
-            <button
+            {(!desktopLive || (!desktopReadOnly && !selectedCase.privacyLock?.pin)) && <button onClick={() => openEditCaseModal(selectedCase)} className="case-file-header-action rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 transition-colors">
+              {desktopLive ? "Rename" : "Edit"}
+            </button>}
+            {!desktopLive && <button
               onClick={() => onOpenPinManager?.(selectedCase)}
               className="case-file-header-action rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 transition-colors"
             >
               {isPinLocked ? "Manage PIN" : "Set PIN"}
-            </button></>}
+            </button>}
           </div>
           <p className="mt-1 text-sm font-medium text-neutral-500">{caseHeaderSubtitle}</p>
           {caseHeaderMetadata.length > 0 && (

@@ -1,3 +1,4 @@
+import { validateLiveOrganization } from "./liveOrganization.mjs";
 import { validateLiveArgs } from "./liveRecords.mjs";
 import { trustedCaseSender, caseError } from "./caseViewSecurity.mjs";
 import { MANAGEMENT_ACTIONS } from "./generatedWorkspace.mjs";
@@ -43,6 +44,8 @@ const LIVE_MESSAGES=Object.freeze({
   LIVE_CONTEXT_LIMIT:"Case context is too large to copy safely.",
   LIVE_ATTACHMENTS:"Existing originals cannot be removed or replaced. Select files through the native picker.",
   LIVE_LINK:"Select a valid record or party in this case.",
+  LIVE_FOLDER:"Choose an existing folder or Inbox.",
+  LIVE_FOLDER_NAME:"A folder with that name already exists.",
   LIVE_TRACKING:"Tracking record changes require a separate native workflow. No changes were saved.",
   LIVE_GROUP:"Sequence-group changes are not enabled in the first writable desktop release.",
   LIVE_LIMIT:"Select up to 12 new files, 25 MiB each, 64 MiB total per save.",
@@ -51,7 +54,7 @@ const LIVE_MESSAGES=Object.freeze({
   WORKING_LOCKED:"Workspace locked. Close this window and unlock again.",
 });
 export function installLiveHandlers(ipcMain,contents,controller,returnToDashboard){
-  const actions=["snapshot","original","stage","record","discard","copyContext","previewDelta","applyDelta","discardDelta",...(returnToDashboard?["returnToDashboard"]:[])];
+  const actions=["snapshot","original","stage","record","discard","copyContext","previewDelta","applyDelta","discardDelta","organize",...(returnToDashboard?["returnToDashboard"]:[])];
   for(const action of actions)ipcMain.handle(LIVE_PREFIX+action,async(event,...args)=>{
     if(!trustedCaseSender(event,contents))return {error:"Rejected workspace request.",code:"REJECTED_SENDER"};
     try{
@@ -59,7 +62,8 @@ export function installLiveHandlers(ipcMain,contents,controller,returnToDashboar
         if(args.length)return {code:"LIVE_REQUEST",error:LIVE_MESSAGES.LIVE_REQUEST};
         return await returnToDashboard();
       }
-      if(!["previewDelta","applyDelta","discardDelta"].includes(action))validateLiveArgs(action,args);
+      if(action==="organize")validateLiveOrganization(args);
+      else if(!["previewDelta","applyDelta","discardDelta"].includes(action))validateLiveArgs(action,args);
       return await controller.workingView(action,...args);
     }
     catch(error){const code=Object.hasOwn(LIVE_MESSAGES,error?.code)?error.code:"LIVE_FAILED";
