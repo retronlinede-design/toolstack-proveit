@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const app=readFileSync(new URL("./App.jsx",import.meta.url),"utf8");
+const detail=readFileSync(new URL("./components/CaseDetail.jsx",import.meta.url),"utf8");
+const ai=readFileSync(new URL("./components/caseDetail/AiWorkspaceTab.jsx",import.meta.url),"utf8");
+const library=readFileSync(new URL("./components/caseDetail/IntelligenceLibraryPanel.jsx",import.meta.url),"utf8");
+const button=readFileSync(new URL("./components/caseDetail/CopyCaseUpdateContextButton.jsx",import.meta.url),"utf8");
+test("live desktop retains a single case-navigation entry and an explicit secure dashboard action",()=>{
+  assert.match(app,/const sidebarItems = desktopLive \? \[\s*\{ label: "Cases", icon: FolderOpen, onClick: \(\) => navigateDashboard\("all"\)/);
+  assert.match(app,/desktopLive \? \(\s*<button type="button" title="Lock workspace and return to backups"/);
+  assert.match(app,/await returnToSecureDashboard\(\)/);
+  assert.match(app,/Workspace &amp; backups/);
+  assert.match(app,/!desktopPilot && exportImportOpen/);
+  assert.match(app,/!desktopPilot && settingsOpen/);
+  assert.match(app,/!desktopPilot && storageDiagnosticsOpen/);
+});
+test("unsupported case and folder management entry points are hidden only in live desktop mode",()=>{
+  assert.match(app,/\{!desktopLive && <div className="proveit-sidebar-new-case-wrap"/);
+  assert.match(app,/\{!desktopLive && <button\s+type="button"\s+onClick=\{\(\) => setFolderModalOpen\(true\)\}/);
+  assert.match(app,/\{!desktopLive && <div className="relative mt-2.5 flex justify-end"/);
+  assert.match(app,/\{!desktopLive && <button\s+onClick=\{\(e\) => \{ e.stopPropagation\(\); handleDeleteCase\(c.id\)/);
+  assert.match(app,/\{!desktopLive && <label\s+onClick=\{\(e\) => e.stopPropagation\(\)\}/);
+});
+test("live case header removes duplicate and obsolete menus but retains review navigation",()=>{
+  assert.match(detail,/!desktopLive && shouldShowFloatingWorkspaceMenu\(/);
+  assert.match(detail,/\{!desktopLive && <div className="case-toolbar-group">\s*<div className="case-toolbar-label">Case/);
+  assert.match(detail,/onClick=\{openSequenceGroupManager\}/);
+  assert.match(detail,/\(!desktopLive \|\| !isPinLocked\) && <CopyCaseUpdateContextButton/);
+  assert.match(detail,/onClick=\{\(\) => setSelectedCaseId\(null\)\}/);
+  assert.match(app,/onOpenGptDeltaModal=\{desktopPilot \? undefined : openGptDeltaModal\}/);
+  assert.match(button,/desktopLive \? await copyDesktopCaseContext\(caseItem\) : await copyCaseUpdateContext\(caseItem, navigator.clipboard\)/);
+});
+test("live AI Workspace preserves read-only context and saved intelligence, but hides unavailable actions",()=>{
+  assert.match(detail,/streamlinedDesktop=\{desktopLive\}/);
+  assert.match(detail,/useState\(desktopLive \? "case-intelligence-context-inspector" : "download-ai-workspace-snapshot"\)/);
+  assert.match(ai,/\{!streamlinedDesktop && <nav data-ai-workspace-tool-navigation/);
+  assert.match(ai,/<ContextInspectorPanel/);
+  assert.match(ai,/readOnly=\{streamlinedDesktop\}/);
+  assert.match(library,/\{!readOnly && <form data-intelligence-library-form/);
+  assert.match(library,/<section data-intelligence-library-browser/);
+});

@@ -51,7 +51,21 @@ async function openCaseView(event, full, candidate, working, ...args) {
         webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, devTools: false, navigateOnDragDrop: false, spellcheck: false } });
     viewer.removeMenu();
     restrictPilotContents(viewer.webContents);
-    removeCaseHandlers = live?installLiveHandlers(ipcMain,viewer.webContents,controller):candidate?installCandidateHandlers(ipcMain,viewer.webContents,working?{candidateView:controller.workingView}:controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
+    const caseWindow=viewer;
+    const returnToDashboard=async()=>{
+      if(stopping||caseWindow.isDestroyed()||viewer!==caseWindow)return {error:"Workspace is closing."};
+      const result=await dialog.showMessageBox(caseWindow,{type:"question",title:"Return to secure workspace",
+        message:"Lock this workspace and return to backups?",
+        detail:"Saved changes are kept. Any unsaved form changes will be discarded.",
+        buttons:["Cancel","Lock and return"],defaultId:0,cancelId:0,noLink:true});
+      if(result.response!==1)return {cancelled:true};
+      await controller.waitForIdle();
+      // Same close path as the native window control; the viewer's close
+      // lifecycle releases the writer lock and discards any staged originals.
+      if(!stopping&&!caseWindow.isDestroyed()&&viewer===caseWindow)caseWindow.close();
+      return {closing:true};
+    };
+    removeCaseHandlers = live?installLiveHandlers(ipcMain,viewer.webContents,controller,returnToDashboard):candidate?installCandidateHandlers(ipcMain,viewer.webContents,working?{candidateView:controller.workingView}:controller):full ? installFullHandlers(ipcMain, viewer.webContents, controller) : installCaseHandlers(ipcMain, viewer.webContents, controller);
     const closed = new Promise(resolve => viewer.once("closed", resolve));
     let loaded = false;
     viewer.webContents.on("did-finish-load", () => { if (loaded) app.quit(); loaded = true; });
@@ -141,7 +155,7 @@ async function start() {
       return result.canceled ? null : result.filePaths[0];
     },
   });
-  window = new BrowserWindow({ title: "ProveIt · Secure Workspace (test only)", width: 1100, height: 820,
+  window = new BrowserWindow({ title: "ProveIt · Secure Workspace", width: 1100, height: 820,
     minWidth: 720, minHeight: 620, backgroundColor: "#111923", show: false,
     webPreferences: { session: pilotSession, preload: fileURLToPath(new URL("preload.cjs", import.meta.url)),
       sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInWorker: false,

@@ -67,8 +67,10 @@ test("an independently imported renderer runtime recognizes the trusted candidat
 test("live renderer mode requires explicit trusted preload and sends only bounded record fields",async()=>{
   const old=globalThis.proveitFullApp;
   const snapshot={...fixture(),readOnly:false,liveWorkspace:true};
-  let written;
-  globalThis.proveitFullApp={liveWorkspace:true,snapshot:async()=>freeze(snapshot),record:async request=>{written=request;return {case:{id:"test-case-0",revision:2}};}};
+  let written,copied,returned=0;
+  globalThis.proveitFullApp={liveWorkspace:true,snapshot:async()=>freeze(snapshot),record:async request=>{written=request;return {case:{id:"test-case-0",revision:2}};},
+    copyContext:async request=>{copied=request;return {baseRevision:request.baseRevision};},
+    returnToDashboard:async()=>{returned++;return {cancelled:true};}};
   try{
     const live=await import("./runtime.js?live-renderer-runtime");
     assert.equal(live.desktopLive,true);assert.equal(live.desktopReadOnly,false);
@@ -78,6 +80,13 @@ test("live renderer mode requires explicit trusted preload and sends only bounde
     await live.savePilotManagement("navigation",{});
     const result=await live.savePilotRecord({caseId:"test-case-0",baseRevision:1,recordType:"incidents",recordId:null,input:{title:"Actual title",attachments:[],dataUrl:"not allowed",id:"not authoritative",legacy:"not forwarded"}});
     assert.equal(result.revision,2);assert.deepEqual(written.input,{title:"Actual title",attachments:[]});
+    assert.deepEqual(await live.copyDesktopCaseContext({id:"test-case-0",revision:2,description:"not forwarded"}),{baseRevision:2});
+    assert.deepEqual(copied,{caseId:"test-case-0",baseRevision:2});
+    assert.deepEqual(await live.returnToSecureDashboard(),{cancelled:true});assert.equal(returned,1);
+    live.setDesktopReadOnly(true);
+    await assert.rejects(live.copyDesktopCaseContext({id:"test-case-0",revision:2}),/not available/);
+    await assert.rejects(live.returnToSecureDashboard(),/Close this window/);
+    live.setDesktopReadOnly(false);
     await assert.rejects(live.savePilotRecord({recordType:"strategy",input:{}}),/Only incident and evidence/);
     assert.throws(()=>live.initializeDesktopSnapshot({...snapshot,liveWorkspace:false}),/Live workspace/);
   }finally{globalThis.proveitFullApp=old;}

@@ -2,7 +2,7 @@
 import IntelligenceLibraryPanel from "./IntelligenceLibraryPanel";
 
 export default function AiWorkspaceTab({
-  workspaceSections, activeTaskId, activeTask, activeToolNeedsIssue,
+  streamlinedDesktop = false, workspaceSections, activeTaskId, activeTask, activeToolNeedsIssue,
   activeTaskActionKind, activeTaskToolId, activeTaskPurpose, activeTaskBestGpt, activeTaskContains,
   activeTaskDoesNotInclude, activeTaskSafety, activeTaskWorkflow, activeRecommendedGpt,
   activeAlsoSuitableGpts, activeExampleQuestions, issueOptions, issueSelection,
@@ -44,7 +44,7 @@ export default function AiWorkspaceTab({
         <div className="min-w-0">
           <div data-ai-workspace-eyebrow>Case-specific AI workspace</div>
           <h2 id="ai-workspace-heading">AI Workspace</h2>
-          <p>Prepare bounded external AI handoffs and reviewed updates. ProveIt does not run an embedded AI conversation here yet.</p>
+          <p>{streamlinedDesktop ? "Review the case context locally. Use Copy Case Update Context above to prepare a handoff; GPT importing and additional exports are not enabled yet." : "Prepare bounded external AI handoffs and reviewed updates. ProveIt does not run an embedded AI conversation here yet."}</p>
         </div>
         <dl data-ai-workspace-header-context>
           <div><dt>Case</dt><dd>{caseName || "Unnamed case"}</dd></div>
@@ -54,7 +54,7 @@ export default function AiWorkspaceTab({
         </dl>
       </header>
 
-      <nav data-ai-workspace-tool-navigation aria-label="AI Workspace tools">
+      {!streamlinedDesktop && <nav data-ai-workspace-tool-navigation aria-label="AI Workspace tools">
         {navigationGroups.map((group) => {
           const groupIsActive = group.tasks.some((task) => task.id === activeTaskId);
           const taskButtons = <div data-ai-workspace-tool-list>{group.tasks.map((task) => <button key={task.id} type="button" data-ai-workspace-task aria-pressed={activeTaskId === task.id} onClick={() => onSelectTask(task)}><span>{task.title}</span><small>{task.technicalTool}</small></button>)}</div>;
@@ -62,7 +62,7 @@ export default function AiWorkspaceTab({
             ? <details key={group.id} data-ai-workspace-advanced open={groupIsActive}><summary>{group.label}</summary>{taskButtons}</details>
             : <section key={group.id} data-ai-workspace-tool-category data-active={groupIsActive ? "true" : "false"}><h3>{group.label}</h3>{taskButtons}</section>;
         })}
-      </nav>
+      </nav>}
 
       {onOpenGptUpdate && <section data-ai-workspace-reviewed-updates>
         <div><div className="case-file-ai-workspace-label">Reviewed updates</div><p>Validate and review a GPT Delta before it can change canonical case data.</p></div>
@@ -107,12 +107,13 @@ export default function AiWorkspaceTab({
             feedback={intelligenceLibraryFeedback}
             saving={savingIntelligenceLibraryItem}
             onCreateManualItem={onCreateManualIntelligenceItem}
+            readOnly={streamlinedDesktop}
           />}
 
           {activeTaskActionKind === "case-quality-review" && selectedCaseQualityReviewMode && <ReviewModeSection type="quality" title="Quality check" heading="Choose a focused check" modes={caseQualityReviewModes} selectedMode={selectedCaseQualityReviewMode} onChange={onCaseQualityReviewModeChange} label="Case Quality Review checks" />}
           {activeTaskActionKind === "issue-review" && selectedIssueReviewMode && <ReviewModeSection type="issue-review" title="Issue review" heading="Choose a focused review" modes={issueReviewModes} selectedMode={selectedIssueReviewMode} onChange={onIssueReviewModeChange} label="Issue Review modes" />}
 
-          {activeTaskActionKind !== "context-inspector" && <div data-ai-workspace-actions aria-label="Selected tool actions">
+          {!streamlinedDesktop && activeTaskActionKind !== "context-inspector" && <div data-ai-workspace-actions aria-label="Selected tool actions">
             {activeTaskActionKind === "reasoning-snapshot" && <Action kind="copy" onClick={onCopyRecommendedGptJson}>Copy Recommended GPT JSON</Action>}
             {activeTaskActionKind === "split-reasoning-package" && <Action kind="download" onClick={onDownloadSplitReasoningPackage}>Download ZIP</Action>}
             {activeTaskActionKind === "ai-workspace-snapshot" && <Action kind="download" onClick={onDownloadCurrentCase}>Download CURRENT_CASE.json</Action>}

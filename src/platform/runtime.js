@@ -25,3 +25,6 @@ export async function readBrowserDatabaseDiagnostics() {
   const { dbPromise, getDbLifecycleDiagnostics } = await import("../db.js");
   return { db: await dbPromise, getDbLifecycleDiagnostics };
 }
+
+export async function copyDesktopCaseContext() { throw new Error("Desktop operation unavailable."); }
+export async function returnToSecureDashboard() { throw new Error("Desktop operation unavailable."); }

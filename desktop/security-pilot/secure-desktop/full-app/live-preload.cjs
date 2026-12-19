@@ -6,5 +6,6 @@ if(process.isMainFrame){
     liveWorkspace:true,
     snapshot:()=>invoke("snapshot"),original:id=>invoke("original",id),
     record:payload=>invoke("record",payload),stage:context=>invoke("stage",context),discard:()=>invoke("discard"),
+    copyContext:context=>invoke("copyContext",context),returnToDashboard:()=>invoke("returnToDashboard"),
   }));
 }

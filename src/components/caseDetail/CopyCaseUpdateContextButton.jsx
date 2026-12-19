@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { desktopLive, copyDesktopCaseContext } from "../../platform/runtime.js";
 import { Copy } from "lucide-react";
 import { copyCaseUpdateContext } from "../../export/caseUpdateContext.js";
 
@@ -10,7 +11,7 @@ export default function CopyCaseUpdateContextButton({ caseItem }) {
     setCopying(true);
     setFeedback("");
     try {
-      const context = await copyCaseUpdateContext(caseItem, navigator.clipboard);
+      const context = desktopLive ? await copyDesktopCaseContext(caseItem) : await copyCaseUpdateContext(caseItem, navigator.clipboard);
       setFeedback(`Revision ${context.baseRevision} copied. Paste into your AI chat.`);
     } catch (error) {
       setFeedback(error?.message || "Could not copy case update context. Try again.");

@@ -2,7 +2,8 @@
 // can use different narrowly validated record commands; no generic save IPC.
 import { createWorkingCopy,workingPaths,openWorkingCopy,closeWorkingCopy,saveWorkingValidation,checkpointWorkingCopy,workingSummary,workingReadView,workingErrors,isLiveWorking } from "./workingWorkspace.mjs";
 import { createLiveDraft } from "./liveAttachments.mjs";
-import { executeLiveRecord } from "./liveRecords.mjs";
+import { executeLiveRecord,validateLiveArgs } from "./liveRecords.mjs";
+import { buildCaseUpdateContext } from "../../../src/export/caseUpdateContext.js";
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 export const WORKING_ACTIONS=Object.freeze({
   chooseWorking:0,createWorkingPassword:1,createWorkingRecovery:1,createLiveWorkingPassword:1,createLiveWorkingRecovery:1,recoverWorkingPassword:1,recoverWorkingRecovery:1,
@@ -85,6 +86,19 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
     requireState(session,"WORKING_LOCKED");
     if(["snapshot","original"].includes(action))return workingReadView(session,action,...args);
     requireState(isLiveWorking(paths),"INVALID_REQUEST");
+    if(action==="copyContext"){
+      validateLiveArgs(action,args);
+      const {caseId,baseRevision}=args[0],raw=session.snapshot.cases.find(x=>x.id===caseId);
+      requireState(raw&&raw.revision===baseRevision,"LIVE_STALE");
+      requireState(!raw.privacyLock?.pin,"LIVE_PIN");
+      // Build the identity index from the committed, unmodified native record.
+      // No renderer-supplied content, attachment bytes or other cases are copied.
+      const context=buildCaseUpdateContext(raw);
+      const payload=JSON.stringify({...context,usage:context.usage+" Desktop GPT import is not enabled yet; this is a read-only handoff."});
+      requireState(Buffer.byteLength(payload,"utf8")<=2*1024*1024,"LIVE_CONTEXT_LIMIT");
+      await copyToClipboard(payload);
+      return {baseRevision:context.baseRevision};
+    }
     try{return await executeLiveRecord(session,draft,action,...args);}
     catch(error){if(error.code==="LIVE_UNCERTAIN")lock();throw error;}
   },close(){lock();paths=undefined;placement=undefined;backup=undefined;}});

@@ -18,6 +18,7 @@ export default function IntelligenceLibraryPanel({
   feedback = "",
   saving = false,
   contextFreshness = "current",
+  readOnly = false,
 }) {
   const [type, setType] = useState("hypothesis");
   const [statement, setStatement] = useState("");
@@ -48,10 +49,10 @@ export default function IntelligenceLibraryPanel({
       <span data-intelligence-library-boundary>Local only · User-authored</span>
     </div>
 
-    {!contextReady && <p data-intelligence-library-status role="status">{contextFreshness === "stale" ? "Context is stale. Refresh the Context Inspector before recording a note." : "A valid current context is required before recording a note."}</p>}
+    {!readOnly && !contextReady && <p data-intelligence-library-status role="status">{contextFreshness === "stale" ? "Context is stale. Refresh the Context Inspector before recording a note." : "A valid current context is required before recording a note."}</p>}
     {feedback && <p data-intelligence-library-feedback role="status" aria-live="polite">{feedback}</p>}
 
-    <form data-intelligence-library-form onSubmit={submit}>
+    {!readOnly && <form data-intelligence-library-form onSubmit={submit}>
       <h5>Record a manual intelligence note</h5>
       <div data-intelligence-library-form-grid>
         <label><span>Type</span><select value={type} onChange={(event) => setType(event.target.value)} disabled={!contextReady || saving}>{INTELLIGENCE_ITEM_TYPES.map((value) => <option key={value} value={value}>{displayType(value)}</option>)}</select></label>
@@ -69,7 +70,7 @@ export default function IntelligenceLibraryPanel({
       </fieldset>
       <p data-intelligence-library-provenance>Scope: {context?.scope?.label || "Unavailable"}. Source revision: {context?.source?.caseRevision ?? "Unavailable"}. A checksum and immutable revision are created only after a successful save.</p>
       <button type="submit" data-intelligence-library-create disabled={!contextReady || saving}>{saving ? "Saving note…" : "Save manual note"}</button>
-    </form>
+    </form>}
 
     <section data-intelligence-library-browser aria-labelledby="intelligence-library-browser-heading">
       <h5 id="intelligence-library-browser-heading">Saved intelligence items</h5>

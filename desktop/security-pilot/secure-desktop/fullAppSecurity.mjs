@@ -36,7 +36,8 @@ export const LIVE_PREFIX="proveit-live-workspace:";
 const LIVE_MESSAGES=Object.freeze({
   LIVE_REQUEST:"Unsupported or invalid record request.",
   LIVE_STALE:"The case has changed. Close and reopen ProveIt before saving.",
-  LIVE_PIN:"Editing PIN-protected cases is not enabled yet.",
+  LIVE_PIN:"Editing or exporting update context for PIN-protected cases is not enabled yet.",
+  LIVE_CONTEXT_LIMIT:"Case context is too large to copy safely.",
   LIVE_ATTACHMENTS:"Existing originals cannot be removed or replaced. Select files through the native picker.",
   LIVE_LINK:"Select a valid record or party in this case.",
   LIVE_GROUP:"Sequence-group changes are not enabled in the first writable desktop release.",
@@ -45,11 +46,17 @@ const LIVE_MESSAGES=Object.freeze({
   LIVE_UNCERTAIN:"Save could not be confirmed. The workspace was locked. Close and reopen to check the record before retrying.",
   WORKING_LOCKED:"Workspace locked. Close this window and unlock again.",
 });
-export function installLiveHandlers(ipcMain,contents,controller){
-  const actions=["snapshot","original","stage","record","discard"];
+export function installLiveHandlers(ipcMain,contents,controller,returnToDashboard){
+  const actions=["snapshot","original","stage","record","discard","copyContext",...(returnToDashboard?["returnToDashboard"]:[])];
   for(const action of actions)ipcMain.handle(LIVE_PREFIX+action,async(event,...args)=>{
     if(!trustedCaseSender(event,contents))return {error:"Rejected workspace request.",code:"REJECTED_SENDER"};
-    try{validateLiveArgs(action,args);return await controller.workingView(action,...args);}
+    try{
+      if(action==="returnToDashboard"){
+        if(args.length)return {code:"LIVE_REQUEST",error:LIVE_MESSAGES.LIVE_REQUEST};
+        return await returnToDashboard();
+      }
+      validateLiveArgs(action,args);return await controller.workingView(action,...args);
+    }
     catch(error){const code=Object.hasOwn(LIVE_MESSAGES,error?.code)?error.code:"LIVE_FAILED";
       return {code,error:LIVE_MESSAGES[code]||"Request could not be completed. Reopen the workspace if necessary."};}
   });

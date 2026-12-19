@@ -43,6 +43,11 @@ export function liveCaseView(raw,workspace){
   return view;
 }
 export function validateLiveArgs(action,args){
+  if(action==="copyContext"){
+    const p=args[0];
+    if(args.length!==1||!exact(p,["caseId","baseRevision"])||!id(p.caseId)||!Number.isSafeInteger(p.baseRevision)||p.baseRevision<1)fail("LIVE_REQUEST");
+    return;
+  }
   if(!["snapshot","original","stage","record","discard"].includes(action)||args.length!==(["original","stage","record"].includes(action)?1:0))fail("LIVE_REQUEST");
   if(action==="original"&&!id(args[0]))fail("LIVE_REQUEST");
   if(action!=="stage"&&action!=="record")return;

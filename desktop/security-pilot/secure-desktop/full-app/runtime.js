@@ -55,3 +55,12 @@ export async function savePilotManagement(action,payload) { if(desktopReadOnly||
 export async function savePilotRecord(request) { if(desktopReadOnly)throw new Error("Read-only workspace. No changes were saved.");return (await invoke("record", desktopLive?{...request,input:liveRecordInput(request.recordType,request.input)}:request)).case; }
 
 export async function readBrowserDatabaseDiagnostics() { throw new Error("Browser diagnostics are unavailable in the encrypted desktop."); }
+
+export async function copyDesktopCaseContext(caseItem) {
+  if(!desktopLive||desktopReadOnly)throw new Error("Case context is not available in this desktop mode.");
+  return invoke("copyContext",{caseId:caseItem.id,baseRevision:caseItem.revision});
+}
+export async function returnToSecureDashboard() {
+  if(!desktopLive||desktopReadOnly)throw new Error("Close this window to return to the secure dashboard.");
+  return invoke("returnToDashboard");
+}

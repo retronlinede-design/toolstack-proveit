@@ -1,3 +1,4 @@
+import { desktopLive } from "../platform/runtime.js";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { ArrowUp, BookOpen, Briefcase, ChevronDown, ChevronRight, Download, FileText, GripVertical, Network, Search, ShieldCheck, Tags, Target, Users, Waypoints } from "lucide-react";
 import proveItHeaderLogo from "../assets/proveitheader.png";
@@ -331,7 +332,7 @@ export default function CaseDetail({
   const [overviewWatchItem, setOverviewWatchItem] = useState(undefined);
   const [ideas, setIdeas] = useState([]);
   const [workspaceActionMenuOpen, setWorkspaceActionMenuOpen] = useState(false);
-  const [activeAiTask, setActiveAiTask] = useState("download-ai-workspace-snapshot");
+  const [activeAiTask, setActiveAiTask] = useState(desktopLive ? "case-intelligence-context-inspector" : "download-ai-workspace-snapshot");
   const [activeAiTool, setActiveAiTool] = useState("missing-function-summaries");
   const [aiToolsSequenceGroup, setAiToolsSequenceGroup] = useState("");
   const [aiToolsFeedback, setAiToolsFeedback] = useState("");
@@ -345,7 +346,8 @@ export default function CaseDetail({
   const [showExportMenu, setShowExportMenu] = useState(false);
 
   useEffect(() => {
-    setActiveAiTask("download-ai-workspace-snapshot");
+    if (desktopLive) setActiveAiTask("case-intelligence-context-inspector");
+    else setActiveAiTask("download-ai-workspace-snapshot");
     setActiveAiTool("missing-function-summaries");
     setAiToolsSequenceGroup("");
     setAiToolsFeedback("");
@@ -1540,7 +1542,8 @@ export default function CaseDetail({
     const matchingTask = AI_WORKSPACE_SECTIONS
       .flatMap((section) => section.groups?.flatMap((group) => group.tasks || []) || section.tasks || [])
       .find((task) => task.toolId === toolId || task.actionKind === toolId);
-    setActiveAiTask(qualityMode ? "case-quality-review" : issueReviewMode ? "issue-review" : matchingTask?.id || "download-ai-workspace-snapshot");
+    if (desktopLive) setActiveAiTask("case-intelligence-context-inspector");
+    else setActiveAiTask(qualityMode ? "case-quality-review" : issueReviewMode ? "issue-review" : matchingTask?.id || "download-ai-workspace-snapshot");
     setActiveAiTool(qualityMode?.toolId || issueReviewMode?.toolId || matchingTask?.toolId || "");
     if (qualityMode) setCaseQualityReviewMode(qualityMode.id);
     if (issueReviewMode) setIssueReviewMode(issueReviewMode.id);
@@ -4627,7 +4630,7 @@ ${ungroupedSequenceText}
       [section]: !current[section],
     }));
   };
-  const showFloatingWorkspaceMenu = shouldShowFloatingWorkspaceMenu({
+  const showFloatingWorkspaceMenu = !desktopLive && shouldShowFloatingWorkspaceMenu({
     selectedCase,
     isCaseCurrentlyLocked,
     actionSummaryEditOpen,
@@ -4755,7 +4758,7 @@ ${ungroupedSequenceText}
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <h2 className="min-w-0 text-2xl font-semibold leading-tight text-neutral-950 sm:text-3xl">{selectedCase.name}</h2>
             {selectedCase.status && <span className="case-file-status rounded-full px-2.5 py-1 text-[11px] font-semibold">{selectedCase.status}</span>}
-            <button onClick={() => openEditCaseModal(selectedCase)} className="case-file-header-action rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 transition-colors">
+            {!desktopLive && <><button onClick={() => openEditCaseModal(selectedCase)} className="case-file-header-action rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 transition-colors">
               Edit
             </button>
             <button
@@ -4763,7 +4766,7 @@ ${ungroupedSequenceText}
               className="case-file-header-action rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 transition-colors"
             >
               {isPinLocked ? "Manage PIN" : "Set PIN"}
-            </button>
+            </button></>}
           </div>
           <p className="mt-1 text-sm font-medium text-neutral-500">{caseHeaderSubtitle}</p>
           {caseHeaderMetadata.length > 0 && (
@@ -4790,7 +4793,7 @@ ${ungroupedSequenceText}
         </div>
         <div className="case-file-toolbar case-workspace-toolbar flex flex-col items-start gap-2 lg:items-end">
           <div className="flex flex-wrap items-end gap-3 lg:justify-end">
-          <div className="case-toolbar-group">
+          {!desktopLive && <div className="case-toolbar-group">
             <div className="case-toolbar-label">Case</div>
           <div className="relative">
             <button 
@@ -4882,7 +4885,7 @@ ${ungroupedSequenceText}
               </>
             )}
           </div>
-          </div>
+          </div>}
           <div className="case-toolbar-group">
             <div className="case-toolbar-label">Analysis</div>
             <div className="flex flex-wrap gap-2">
@@ -4893,15 +4896,15 @@ ${ungroupedSequenceText}
               >
                 Issue Manager
               </button>
-              <button
+              {!desktopLive && <button
                 type="button"
                 onClick={() => openAiWorkspace(activeAiTool || "missing-function-summaries")}
                 className="flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:border-lime-300 hover:bg-lime-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-lime-500 focus-visible:ring-offset-1"
               >
                 <Briefcase className="h-3.5 w-3.5" />
                 AI Workspace
-              </button>
-              <CopyCaseUpdateContextButton key={`${selectedCase.id}:${selectedCase.revision}`} caseItem={selectedCase} />
+              </button>}
+              {(!desktopLive || !isPinLocked) && <CopyCaseUpdateContextButton key={`${selectedCase.id}:${selectedCase.revision}`} caseItem={selectedCase} />}
           {onOpenGptDeltaModal && (
             <button
               onClick={onOpenGptDeltaModal}
@@ -7420,6 +7423,7 @@ ${ungroupedSequenceText}
 
             {activeTab === "ai-workspace" && (
               <AiWorkspaceTab
+                streamlinedDesktop={desktopLive}
                 workspaceSections={aiWorkspaceSections}
                 activeTaskId={activeAiTask}
                 activeTask={activeAiTaskOption}
