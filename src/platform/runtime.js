@@ -28,3 +28,7 @@ export async function readBrowserDatabaseDiagnostics() {
 
 export async function copyDesktopCaseContext() { throw new Error("Desktop operation unavailable."); }
 export async function returnToSecureDashboard() { throw new Error("Desktop operation unavailable."); }
+
+export async function previewDesktopDelta() { throw new Error("Desktop operation unavailable."); }
+export async function applyDesktopDelta() { throw new Error("Desktop operation unavailable."); }
+export async function discardDesktopDelta() { throw new Error("Desktop operation unavailable."); }

@@ -44,7 +44,7 @@ export default function AiWorkspaceTab({
         <div className="min-w-0">
           <div data-ai-workspace-eyebrow>Case-specific AI workspace</div>
           <h2 id="ai-workspace-heading">AI Workspace</h2>
-          <p>{streamlinedDesktop ? "Review the case context locally. Use Copy Case Update Context above to prepare a handoff; GPT importing and additional exports are not enabled yet." : "Prepare bounded external AI handoffs and reviewed updates. ProveIt does not run an embedded AI conversation here yet."}</p>
+          <p>{streamlinedDesktop ? "Review the case context locally. Use Copy Case Update Context and GPT Update in the case header for reviewed incident and evidence updates." : "Prepare bounded external AI handoffs and reviewed updates. ProveIt does not run an embedded AI conversation here yet."}</p>
         </div>
         <dl data-ai-workspace-header-context>
           <div><dt>Case</dt><dd>{caseName || "Unnamed case"}</dd></div>

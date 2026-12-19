@@ -10,6 +10,7 @@ import DialogShell from "./components/shared/DialogShell";
 import CaseDetail from "./components/CaseDetail";
 import FilePreviewModal from "./components/FilePreviewModal";
 import GptDeltaModal from "./components/gpt/GptDeltaModal";
+import DesktopGptDeltaModal from "./components/gpt/DesktopGptDeltaModal";
 import LinkedPartiesSelector from "./components/caseDetail/LinkedPartiesSelector";
 import PartyLinksRow from "./components/caseDetail/PartyLinksRow";
 import {
@@ -1606,6 +1607,7 @@ export default function ProveItApp() {
   };
 
   const openGptDeltaModal = () => {
+    if (desktopLive && !selectedCaseLocked) { setShowGptDeltaModal(true); return; }
     if (desktopPilot) { showAppNotice("warning", "Not enabled in this desktop integration test."); return; }
     setGptDeltaText("");
     setGptDeltaError("");
@@ -4375,7 +4377,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents and evidence; other records are available to review. GPT imports, additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
+        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents and evidence; other records are available to review. Reviewed GPT updates support incidents and evidence. Additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
       </section>}
       {appNotice ? (
         <div
@@ -5281,7 +5283,7 @@ const handleRecordFiles = async (event) => {
             onExportSnapshot={exportCaseReasoningExport}
             onCopyLinkMapExport={handleCopyLinkMapExport}
             onExportFullBackup={handleFullBackup}
-            onOpenGptDeltaModal={desktopPilot ? undefined : openGptDeltaModal}
+            onOpenGptDeltaModal={desktopLive && !selectedCaseLocked ? openGptDeltaModal : desktopPilot ? undefined : openGptDeltaModal}
             onOpenPinManager={openPinManager}
             isPinLocked={selectedCaseLocked}
             isCaseCurrentlyLocked={selectedCaseRequiresPin}
@@ -5315,7 +5317,17 @@ const handleRecordFiles = async (event) => {
           renderCaseList()
         )}
 
-        {showGptDeltaModal && (
+        {showGptDeltaModal && desktopLive && selectedCase && !selectedCaseLocked && (
+          <DesktopGptDeltaModal key={selectedCase.id} caseItem={selectedCase}
+            onCancel={resetGptDeltaModal}
+            onApplied={({case:updatedCase,changeCount}) => {
+              setCases(prev=>prev.map(item=>item.id===updatedCase.id?updatedCase:item));
+              resetGptDeltaModal();
+              showAppNotice("success", `Saved GPT update · ${changeCount} affected records · case revision ${updatedCase.revision}`);
+            }}
+          />
+        )}
+        {showGptDeltaModal && !desktopPilot && (
           <GptDeltaModal
             applying={gptDeltaApplying}
             backupPromptOpen={gptDeltaBackupPromptOpen}

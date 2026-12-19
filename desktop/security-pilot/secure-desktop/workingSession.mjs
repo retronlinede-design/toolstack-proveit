@@ -1,8 +1,10 @@
 // Fixed 10A dashboard operations for a real working copy. A later renderer
 // can use different narrowly validated record commands; no generic save IPC.
-import { createWorkingCopy,workingPaths,openWorkingCopy,closeWorkingCopy,saveWorkingValidation,checkpointWorkingCopy,workingSummary,workingReadView,workingErrors,isLiveWorking } from "./workingWorkspace.mjs";
+import { createWorkingCopy,workingPaths,openWorkingCopy,closeWorkingCopy,saveWorkingValidation,checkpointWorkingCopy,workingSummary,workingReadView,workingErrors,isLiveWorking,verifyWorkingBackup } from "./workingWorkspace.mjs";
 import { createLiveDraft } from "./liveAttachments.mjs";
 import { executeLiveRecord,validateLiveArgs } from "./liveRecords.mjs";
+import { prepareLiveDelta,commitLiveDelta,validateLiveDeltaArgs,DELTA_FIELDS } from "./liveDelta.mjs";
+import { logicalDigest } from "./migrationCandidate.mjs";
 import { buildCaseUpdateContext } from "../../../src/export/caseUpdateContext.js";
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 export const WORKING_ACTIONS=Object.freeze({
@@ -12,7 +14,7 @@ export const WORKING_ACTIONS=Object.freeze({
 });
 export const isWorkingRecovery=action=>["createWorkingRecovery","createLiveWorkingRecovery","recoverWorkingRecovery","unlockWorkingRecovery","checkpointWorkingRecovery"].includes(action);
 export function createWorkingSession({chooseWorking=async()=>null,chooseCandidateBackup=async()=>null,chooseWorkingBackup=async()=>null,chooseDestination=async()=>null,copyToClipboard=()=>{},chooseLiveFiles=async()=>[]}={}){
-  let paths,session,placement,backup,failed=0,blockedUntil=0;
+  let paths,session,placement,backup,approval,failed=0,blockedUntil=0;
   const draft=createLiveDraft(chooseLiveFiles);
   const requireState=(condition,code)=>{if(!condition)fail(code);};
   function status(){
@@ -21,7 +23,7 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
     if(!session)return base;
     return {...base,summary:workingSummary(session,placement,backup),backupPath:backup?.path||null};
   }
-  function lock(){draft.clear();if(session){closeWorkingCopy(session);session=undefined;}}
+  function lock(){approval=undefined;draft.clear();if(session){closeWorkingCopy(session);session=undefined;}}
   async function create(credentials,kind,purpose="validation"){
     requireState(!paths&&!session,"WORKING_CLOSE_FIRST");
     requireState(Date.now()>=blockedUntil,"TRY_LATER");
@@ -53,6 +55,7 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
   async function checkpoint(credentials){
     requireState(session,"WORKING_LOCKED");
     requireState(Date.now()>=blockedUntil,"TRY_LATER");
+    approval=undefined;
     const parent=await chooseDestination("working-backup");
     if(!parent)return "No backup folder selected.";
     try{backup=await checkpointWorkingCopy(session,parent,credentials);failed=0;blockedUntil=0;return "Separate encrypted working-copy backup created and independently verified.";}
@@ -94,12 +97,33 @@ export function createWorkingSession({chooseWorking=async()=>null,chooseCandidat
       // Build the identity index from the committed, unmodified native record.
       // No renderer-supplied content, attachment bytes or other cases are copied.
       const context=buildCaseUpdateContext(raw);
-      const payload=JSON.stringify({...context,usage:context.usage+" Desktop GPT import is not enabled yet; this is a read-only handoff."});
+      const payload=JSON.stringify({...context,usage:context.usage+" Desktop supports gpt-delta-2.0 incident/evidence create and patch only. Exact dates on creates; no group changes, originals or deletes. Current independently verified encrypted backup required before Apply. Supported fields: "+JSON.stringify(DELTA_FIELDS)});
       requireState(Buffer.byteLength(payload,"utf8")<=2*1024*1024,"LIVE_CONTEXT_LIMIT");
       await copyToClipboard(payload);
       return {baseRevision:context.baseRevision};
     }
-    try{return await executeLiveRecord(session,draft,action,...args);}
+    try{
+      if(["previewDelta","applyDelta","discardDelta"].includes(action)){
+        // A failed preview, cancel, or apply consumes any earlier approval.
+        const previous=approval;approval=undefined;
+        validateLiveDeltaArgs(action,args);
+        if(action==="discardDelta")return {discarded:true};
+        const currentBackup=!!(backup?.verified&&backup.independentUnlock&&backup.logicalSha256===logicalDigest(session.snapshot));
+        if(action==="previewDelta"){
+          approval=prepareLiveDelta(session,args[0]);
+          return {token:approval.token,preview:approval.preview,backupCurrent:currentBackup};
+        }
+        requireState(previous?.token===args[0],"LIVE_DELTA_APPROVAL");
+        requireState(currentBackup,"LIVE_DELTA_BACKUP");
+        try{
+          const checked=await verifyWorkingBackup(backup.path);
+          requireState(checked.manifest.logicalSha256===previous.baseDigest&&checked.manifest.sourceWorkspaceId===paths.marker.workspaceId,"LIVE_DELTA_BACKUP");
+        }catch{fail("LIVE_DELTA_BACKUP");}
+        return await commitLiveDelta(session,previous);
+      }
+      approval=undefined;
+      return await executeLiveRecord(session,draft,action,...args);
+    }
     catch(error){if(error.code==="LIVE_UNCERTAIN")lock();throw error;}
   },close(){lock();paths=undefined;placement=undefined;backup=undefined;}});
 }

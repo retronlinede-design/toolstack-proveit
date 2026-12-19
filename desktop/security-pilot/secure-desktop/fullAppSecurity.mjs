@@ -34,6 +34,9 @@ export function installCandidateHandlers(ipcMain,contents,controller){
 // Separate allowlist and sender binding for a verified live-workspace window.
 export const LIVE_PREFIX="proveit-live-workspace:";
 const LIVE_MESSAGES=Object.freeze({
+  LIVE_DELTA_INVALID:"Invalid or unsupported GPT update.",
+  LIVE_DELTA_APPROVAL:"The review has expired. Validate the update again.",
+  LIVE_DELTA_BACKUP:"Create a current verified encrypted backup from the secure dashboard before applying the update.",
   LIVE_REQUEST:"Unsupported or invalid record request.",
   LIVE_STALE:"The case has changed. Close and reopen ProveIt before saving.",
   LIVE_PIN:"Editing or exporting update context for PIN-protected cases is not enabled yet.",
@@ -47,7 +50,7 @@ const LIVE_MESSAGES=Object.freeze({
   WORKING_LOCKED:"Workspace locked. Close this window and unlock again.",
 });
 export function installLiveHandlers(ipcMain,contents,controller,returnToDashboard){
-  const actions=["snapshot","original","stage","record","discard","copyContext",...(returnToDashboard?["returnToDashboard"]:[])];
+  const actions=["snapshot","original","stage","record","discard","copyContext","previewDelta","applyDelta","discardDelta",...(returnToDashboard?["returnToDashboard"]:[])];
   for(const action of actions)ipcMain.handle(LIVE_PREFIX+action,async(event,...args)=>{
     if(!trustedCaseSender(event,contents))return {error:"Rejected workspace request.",code:"REJECTED_SENDER"};
     try{
@@ -55,10 +58,11 @@ export function installLiveHandlers(ipcMain,contents,controller,returnToDashboar
         if(args.length)return {code:"LIVE_REQUEST",error:LIVE_MESSAGES.LIVE_REQUEST};
         return await returnToDashboard();
       }
-      validateLiveArgs(action,args);return await controller.workingView(action,...args);
+      if(!["previewDelta","applyDelta","discardDelta"].includes(action))validateLiveArgs(action,args);
+      return await controller.workingView(action,...args);
     }
     catch(error){const code=Object.hasOwn(LIVE_MESSAGES,error?.code)?error.code:"LIVE_FAILED";
-      return {code,error:LIVE_MESSAGES[code]||"Request could not be completed. Reopen the workspace if necessary."};}
+      return {code,error:code==="LIVE_DELTA_INVALID"&&typeof error.publicMessage==="string"?error.publicMessage.slice(0,2000):LIVE_MESSAGES[code]||"Request could not be completed. Reopen the workspace if necessary."};}
   });
   return ()=>actions.forEach(action=>ipcMain.removeHandler(LIVE_PREFIX+action));
 }

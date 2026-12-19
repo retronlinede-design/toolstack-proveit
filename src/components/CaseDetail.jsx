@@ -7474,7 +7474,7 @@ ${ungroupedSequenceText}
                 onCopyLinkMap={onCopyLinkMapExport}
                 onDownloadProtocolJson={handleDownloadGptProtocolPackJson}
                 onDownloadProtocolMarkdown={handleDownloadGptProtocolPackMarkdown}
-                onOpenGptUpdate={onOpenGptDeltaModal}
+                onOpenGptUpdate={desktopLive ? undefined : onOpenGptDeltaModal}
               />
             )}
 

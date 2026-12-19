@@ -6,6 +6,7 @@ if(process.isMainFrame){
     liveWorkspace:true,
     snapshot:()=>invoke("snapshot"),original:id=>invoke("original",id),
     record:payload=>invoke("record",payload),stage:context=>invoke("stage",context),discard:()=>invoke("discard"),
-    copyContext:context=>invoke("copyContext",context),returnToDashboard:()=>invoke("returnToDashboard"),
+    copyContext:context=>invoke("copyContext",context),
+    previewDelta:request=>invoke("previewDelta",request),applyDelta:token=>invoke("applyDelta",token),discardDelta:()=>invoke("discardDelta"),returnToDashboard:()=>invoke("returnToDashboard"),
   }));
 }

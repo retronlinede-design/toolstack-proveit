@@ -64,3 +64,15 @@ export async function returnToSecureDashboard() {
   if(!desktopLive||desktopReadOnly)throw new Error("Close this window to return to the secure dashboard.");
   return invoke("returnToDashboard");
 }
+
+export async function previewDesktopDelta(caseItem,text){
+  if(!desktopLive||desktopReadOnly)throw new Error("GPT updates are not available in this mode.");
+  return invoke("previewDelta",{caseId:caseItem.id,baseRevision:caseItem.revision,text});
+}
+export async function applyDesktopDelta(token){
+  if(!desktopLive||desktopReadOnly)throw new Error("GPT updates are not available in this mode.");
+  return invoke("applyDelta",token);
+}
+export async function discardDesktopDelta(){
+  if(desktopLive&&!desktopReadOnly)await invoke("discardDelta");
+}

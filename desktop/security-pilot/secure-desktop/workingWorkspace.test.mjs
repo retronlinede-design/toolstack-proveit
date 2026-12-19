@@ -243,7 +243,7 @@ test("live workspace: actual record form intents, byte-exact originals, reciproc
     const event={sender:contents,senderFrame:frame};
     remove=installLiveHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,ctl,async()=>{returnRequests++;return {cancelled:true};});
     const invoke=(action,...args)=>handlers.get(LIVE_PREFIX+action)(event,...args);
-    assert.equal(handlers.size,7);assert.equal((await handlers.get(LIVE_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
+    assert.equal(handlers.size,10);assert.equal((await handlers.get(LIVE_PREFIX+"snapshot")({sender:{},senderFrame:frame})).code,"REJECTED_SENDER");
     let snapshot=await invoke("snapshot");assert.equal(snapshot.liveWorkspace,true);assert.equal(snapshot.readOnly,false);
     const initial=snapshot.cases.find(x=>x.id==="private-case-a"),other=snapshot.cases.find(x=>x.id==="private-case-b");
     const copyRequest={caseId:initial.id,baseRevision:initial.revision};
@@ -257,7 +257,7 @@ test("live workspace: actual record form intents, byte-exact originals, reciproc
     const context=JSON.parse(clipboardWrites[0]);
     assert.equal(context.caseId,initial.id);assert.equal(context.baseRevision,8);
     assert.equal(context.importable,false);assert.equal(context.records.incidents[0].id,"inc");
-    assert.match(context.usage,/Desktop GPT import is not enabled/);
+    assert.match(context.usage,/Desktop supports gpt-delta-2.0 incident/);
     assert.doesNotMatch(clipboardWrites[0],/PRIVATE GENERATED CASE B|privacyLock|legacyCustomField|dataUrl|attachments|Retain exactly/);
     assert.equal((await ctl.execute("status")).working.summary.logicalSha256,baseline);
     assert.equal((await invoke("returnToDashboard","unexpected")).code,"LIVE_REQUEST");
@@ -346,4 +346,92 @@ test("actual-scale live editing and independent recovery on 10 cases and 81 orig
     const recovered=(await ctl.execute("unlockWorkingRecovery",f.identity)).working.summary;
     assert.equal(recovered.liveWorkspace,true);assert.equal(recovered.logicalSha256,digest);assert.equal(recovered.originalCount,82);
   }finally{await ctl?.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test("live GPT delta: reviewed native batch, backup gate, one-time approval, lossless commit and independent recovery",{skip:!work},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-delta-generated-"));
+  let ctl,session,remove;
+  try{
+    const f=await setup(root),source=f.created.backupPath;
+    const sourceBefore=fingerprint(source);
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>source,
+      chooseDestination:async purpose=>purpose==="working-workspace"?f.working:purpose==="working-backup"?f.workingBackup:f.recovery});
+    const made=await ctl.execute("createLiveWorkingPassword",password),workingPath=made.working.workspacePath;
+    await ctl.execute("unlockWorkingPassword",password);
+    const {installLiveHandlers,LIVE_PREFIX}=await import("./fullAppSecurity.mjs"),{CASE_URL}=await import("./caseViewSecurity.mjs");
+    const handlers=new Map(),frame={url:CASE_URL,parent:null},contents={mainFrame:frame,isDestroyed:()=>false};
+    const event={sender:contents,senderFrame:frame};
+    remove=installLiveHandlers({handle:(key,handler)=>handlers.set(key,handler),removeHandler:key=>handlers.delete(key)},contents,ctl);
+    const invoke=(action,...args)=>handlers.get(LIVE_PREFIX+action)(event,...args);
+    const original=await invoke("snapshot"),first=original.cases[0],other=original.cases[1];
+    const initial=(await ctl.execute("status")).working.summary;
+    const target={caseId:first.id,baseRevision:first.revision};
+    const pkg={app:"proveit",contractVersion:"gpt-delta-2.0",target,operations:{
+      create:{incidents:[{tempId:"new-inc",title:"Generated new incident",date:"2026-12-10"}],
+        evidence:[{tempId:"new-ev",title:"Generated email",date:"2026-12-11",sourceType:"email",description:"Generated description",linkedIncidentIds:["inc","new-inc"]}]},
+      patch:{incidents:[{id:"inc",patch:{notes:"Generated reviewed notes",linkedEvidenceIds:["new-ev"]}}]}
+    }};
+    const request=(payload=pkg,context=target)=>({...context,text:JSON.stringify(payload)});
+    const preview=()=>invoke("previewDelta",request());
+    assert.equal((await handlers.get(LIVE_PREFIX+"previewDelta")({sender:{},senderFrame:frame},request())).code,"REJECTED_SENDER");
+    assert.equal((await invoke("previewDelta",{...request(),candidate:{}})).code,"LIVE_REQUEST");
+    assert.equal((await invoke("previewDelta",request({...pkg,target:{...target,baseRevision:1}}))).code,"LIVE_STALE");
+    assert.equal((await invoke("previewDelta",request(pkg,{caseId:other.id,baseRevision:other.revision}))).code,"LIVE_PIN");
+    assert.equal((await invoke("previewDelta",request({...pkg,operations:{delete:{incidents:["inc"]}}}))).code,"LIVE_DELTA_INVALID");
+    assert.equal((await invoke("previewDelta",request({...pkg,operations:{create:{evidence:[{title:"Undated evidence"}]}}}))).code,"LIVE_DELTA_INVALID");
+    assert.equal((await invoke("previewDelta",request({...pkg,operations:{patch:{incidents:[{id:"inc",patch:{attachments:[]}}]}}}))).code,"LIVE_DELTA_INVALID");
+    assert.equal((await invoke("previewDelta",request({...pkg,operations:{patch:{incidents:[{id:"inc",patch:{linkedRecordIds:["inc"]}}]}}}))).code,"LIVE_DELTA_INVALID");
+    const conflict=structuredClone(pkg);conflict.operations.patch.incidents[0].patch.linkedEvidenceIds=[];
+    assert.equal((await invoke("previewDelta",request(conflict))).code,"LIVE_DELTA_INVALID");
+    let reviewed=await preview();assert.equal(reviewed.error,undefined,JSON.stringify(reviewed));assert.equal(reviewed.backupCurrent,false);
+    assert.equal(reviewed.preview.changes.length,3);assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_BACKUP");
+    assert.equal((await ctl.execute("status")).working.summary.logicalSha256,initial.logicalSha256);
+    const beforeBackup=await ctl.execute("checkpointWorkingPassword",password);
+    assert.equal(beforeBackup.working.summary.backup.current,true);
+    reviewed=await preview();assert.equal(reviewed.backupCurrent,true);
+    // Loss of the verified backup after preview must block the write.
+    const backupPath=beforeBackup.working.backupPath;
+    renameSync(backupPath,backupPath+"-offline");
+    try{assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_BACKUP");}
+    finally{renameSync(backupPath+"-offline",backupPath);}
+    reviewed=await preview();
+    assert.equal((await invoke("previewDelta",{...request(),unexpected:true})).code,"LIVE_REQUEST");
+    assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_APPROVAL");
+    reviewed=await preview();
+    assert.equal((await invoke("applyDelta","00000000-0000-0000-0000-000000000000")).code,"LIVE_DELTA_APPROVAL");
+    assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_APPROVAL");
+    reviewed=await preview();await invoke("discardDelta");assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_APPROVAL");
+    reviewed=await preview();await ctl.execute("lockWorking");await ctl.execute("unlockWorkingPassword",password);
+    assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_APPROVAL");
+    reviewed=await preview();
+    assert.equal((await ctl.execute("status")).working.summary.logicalSha256,initial.logicalSha256);
+    const applied=await invoke("applyDelta",reviewed.token);assert.equal(applied.error,undefined,JSON.stringify(applied));
+    assert.equal(applied.changeCount,3);assert.equal(applied.case.revision,first.revision+1);
+    assert.equal((await invoke("applyDelta",reviewed.token)).code,"LIVE_DELTA_APPROVAL");
+    assert.equal((await preview()).code,"LIVE_STALE");
+    const after=await invoke("snapshot"),updated=after.cases.find(x=>x.id===first.id);
+    assert.deepEqual(after.cases.find(x=>x.id===other.id),other);
+    const newEvidence=updated.evidence.find(x=>x.title==="Generated email"),newIncident=updated.incidents.find(x=>x.title==="Generated new incident");
+    assert.deepEqual(newEvidence.linkedIncidentIds,["inc",newIncident.id]);
+    assert.deepEqual(updated.incidents.find(x=>x.id==="inc").linkedEvidenceIds,[newEvidence.id]);
+    assert.deepEqual(newIncident.linkedEvidenceIds,[newEvidence.id]);
+    assert.deepEqual(newEvidence.attachments,[]);
+    const current=(await ctl.execute("status")).working.summary;
+    assert.equal(current.originalCount,initial.originalCount);assert.equal(current.missingReferences,initial.missingReferences);
+    assert.equal(current.workspaceRevision,initial.workspaceRevision+1);assert.equal(current.backup.current,false);
+    const backed=await ctl.execute("checkpointWorkingPassword",password);
+    await ctl.close();ctl=undefined;remove();remove=undefined;
+    session=await work.openWorkingCopy(workingPath,{password});
+    const raw=session.snapshot.cases.find(x=>x.id===first.id);
+    assert.deepEqual(raw.legacyCustomField,{notes:"Retain exactly"});
+    assert.deepEqual(raw.incidents.find(x=>x.id==="inc").legacyRecordExtension,{retain:"original"});
+    assert.equal(raw.auditLog.filter(x=>x.type==="gpt_delta_applied").length,1);
+    assert.equal(raw.documents[0].title,"PRIVATE DOCUMENT");assert.equal(raw.tasks[0].title,"Generated missing");
+    assert.equal(work.workingSummary(session).logicalSha256,current.logicalSha256);
+    work.closeWorkingCopy(session);session=undefined;
+    assert.deepEqual(fingerprint(source),sourceBefore);
+    const recovered=await work.createWorkingCopy({selected:backed.working.backupPath,destination:f.recovery,credentials:{recoveryIdentity:f.identity},kind:"working"});
+    session=await work.openWorkingCopy(recovered.paths.root,{recoveryIdentity:f.identity});
+    assert.equal(work.workingSummary(session).logicalSha256,current.logicalSha256);
+  }finally{remove?.();await ctl?.close();work.closeWorkingCopy(session);rmSync(root,{recursive:true,force:true});}
 });

@@ -28,7 +28,7 @@ test("live case header removes duplicate and obsolete menus but retains review n
   assert.match(detail,/onClick=\{openSequenceGroupManager\}/);
   assert.match(detail,/\(!desktopLive \|\| !isPinLocked\) && <CopyCaseUpdateContextButton/);
   assert.match(detail,/onClick=\{\(\) => setSelectedCaseId\(null\)\}/);
-  assert.match(app,/onOpenGptDeltaModal=\{desktopPilot \? undefined : openGptDeltaModal\}/);
+  assert.match(app,/onOpenGptDeltaModal=\{desktopLive && !selectedCaseLocked \? openGptDeltaModal : desktopPilot \? undefined : openGptDeltaModal\}/);
   assert.match(button,/desktopLive \? await copyDesktopCaseContext\(caseItem\) : await copyCaseUpdateContext\(caseItem, navigator.clipboard\)/);
 });
 test("live AI Workspace preserves read-only context and saved intelligence, but hides unavailable actions",()=>{
@@ -39,4 +39,14 @@ test("live AI Workspace preserves read-only context and saved intelligence, but 
   assert.match(ai,/readOnly=\{streamlinedDesktop\}/);
   assert.match(library,/\{!readOnly && <form data-intelligence-library-form/);
   assert.match(library,/<section data-intelligence-library-browser/);
+});
+test("live GPT updates use only the native reviewed modal, not the browser importer",()=>{
+  const modal=readFileSync(new URL("./components/gpt/DesktopGptDeltaModal.jsx",import.meta.url),"utf8");
+  assert.match(app,/showGptDeltaModal && desktopLive && selectedCase && !selectedCaseLocked/);
+  assert.match(app,/showGptDeltaModal && !desktopPilot/);
+  assert.match(detail,/onOpenGptUpdate=\{desktopLive \? undefined : onOpenGptDeltaModal\}/);
+  assert.match(modal,/previewDesktopDelta\(caseItem,text\)/);
+  assert.match(modal,/applyDesktopDelta\(token\)/);
+  assert.match(modal,/disabled=\{!!busy\|\|!review\?\.backupCurrent\}/);
+  assert.doesNotMatch(modal,/saveCase|ingestGptDelta|localStorage|indexedDB|applyWithoutBackup/);
 });
