@@ -4,7 +4,7 @@
 import { randomUUID,createHash } from "node:crypto";
 import { isDeepStrictEqual as equal } from "node:util";
 import { normalizeStoredCase } from "../../../src/domain/caseNormalization.js";
-import { normalizeRecord,normalizeDocumentEntry,normalizeParty,PARTY_ENTITY_TYPES,PARTY_ROLES,PARTY_STATUSES,PARTY_CONFIDENTIALITY_LEVELS } from "../../../src/domain/caseDomain.js";
+import { normalizeRecord,normalizeDocumentEntry,normalizeLedgerEntry,normalizeParty,PARTY_ENTITY_TYPES,PARTY_ROLES,PARTY_STATUSES,PARTY_CONFIDENTIALITY_LEVELS } from "../../../src/domain/caseDomain.js";
 import { formToPartyInput,partyToForm } from "../../../src/components/caseDetail/partiesViewHelpers.js";
 import { liveRecordFields } from "../../../src/platform/liveRecordFields.js";
 import { collectEmbeddedCaseImageIds,buildAttachmentInventory } from "../../../src/storage/attachmentInventory.js";
@@ -57,9 +57,13 @@ export function validateLiveArgs(action,args){
   const p=args[0],keys=["caseId","recordType","recordId","baseRevision",...(action==="record"?["input"]:[])];
   if(!exact(p,keys)||!id(p.caseId)||!(p.recordId===null||id(p.recordId))||
      !Number.isSafeInteger(p.baseRevision)||p.baseRevision<1||!Object.hasOwn(liveRecordFields,p.recordType))fail("LIVE_REQUEST");
-  if(action==="stage"&&p.recordType==="parties")fail("LIVE_REQUEST");
+  if(action==="stage"&&["parties","ledger"].includes(p.recordType))fail("LIVE_REQUEST");
   if(action!=="record")return;
   const input=p.input;
+  if(p.recordType==="ledger"){
+    validateLedgerInput(input);
+    return;
+  }
   if(p.recordType==="documents"||p.recordType==="parties"){
     validateSupplementalInput(p.recordType,input);
     return;
@@ -77,6 +81,45 @@ export function validateLiveArgs(action,args){
     if(k==="locations"&&(!Array.isArray(v)||v.length>100||v.some(x=>!plain(x)||!["physical","external_digital"].includes(x.type)||Object.keys(x).some(key=>!["type","label","reference","coverage","notes","physicalState"].includes(key))||Object.values(x).some(value=>!safeString(value,16000))||(Object.hasOwn(x,"physicalState")&&!["","original","copy"].includes(x.physicalState)))))fail("LIVE_REQUEST");
     if(k==="physical"&&(!exact(v,["hasOriginal","location","notes"])||typeof v.hasOriginal!=="boolean"||!safeString(v.location,4096)||!safeString(v.notes)))fail("LIVE_REQUEST");
   }
+}
+const ledgerOptions={
+  category:["rent","installment","deposit","furniture","repair","utility","legal","other"],
+  status:["planned","paid","part-paid","unpaid","disputed","refunded"],
+  proofStatus:["missing","partial","confirmed"],
+};
+const ledgerAmounts=new Set(["expectedAmount","paidAmount"]);
+const validAmount=value=>(typeof value==="number"||(typeof value==="string"&&(value===""||/^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value))&&value.length<=32))&&
+  Number.isFinite(Number(value))&&Math.abs(Number(value))<=Number.MAX_SAFE_INTEGER/100;
+function validateLedgerInput(input){
+  if(!plain(input)||Object.keys(input).some(key=>!liveRecordFields.ledger.includes(key))||
+    !safeString(input.label,512)||!input.label.trim()||JSON.stringify(input).length>2*1024*1024)fail("LIVE_REQUEST");
+  for(const [key,value] of Object.entries(input)){
+    if(ledgerAmounts.has(key)){if(!validAmount(value))fail("LIVE_REQUEST");}
+    else if(links.has(key)){if(!linkList(value))fail("LIVE_REQUEST");}
+    else if(!safeString(value))fail("LIVE_REQUEST");
+  }
+}
+function manualLedgerRecord(input,existing,view,targetId,now){
+  // Tracking-derived payments must be changed in the source tracking record, not here.
+  if(existing&&(existing.sourceTrackingRecordId||/__derived__\d+$/.test(existing.id)))fail("LIVE_TRACKING");
+  for(const [key,allowed] of Object.entries(ledgerOptions)){
+    if(Object.hasOwn(input,key)&&input[key]!==view?.[key]&&!allowed.includes(input[key]))fail("LIVE_REQUEST");
+  }
+  if(Object.hasOwn(input,"paymentDate")&&input.paymentDate!==view?.paymentDate&&!validDate(input.paymentDate))fail("LIVE_REQUEST");
+  const normalized=normalizeLedgerEntry({...view,...input,label:input.label===view?.label?input.label:input.label.trim(),id:targetId,createdAt:view?.createdAt||now,updatedAt:now});
+  if(!existing)return normalized;
+  const record={...existing};
+  let amountsChanged=false;
+  for(const [key,value] of Object.entries(input)){
+    if(equal(view[key],value)||equal(view[key],normalized[key]))continue;
+    record[key]=normalized[key];
+    if(ledgerAmounts.has(key))amountsChanged=true;
+  }
+  if(amountsChanged){
+    if(!Number.isFinite(normalized.differenceAmount))fail("LIVE_REQUEST");
+    record.differenceAmount=normalized.differenceAmount;
+  }
+  return record;
 }
 const documentCategories=["legal","medical","financial","correspondence","other"];
 const partyEnums={entityType:PARTY_ENTITY_TYPES,status:PARTY_STATUSES,confidentiality:PARTY_CONFIDENTIALITY_LEVELS};
@@ -191,16 +234,16 @@ export async function executeLiveRecord(session,draft,action,p){
   const {raw,existing,view}=contextFor(session,p),type=p.recordType;
   if(action==="stage"){if(type==="documents"&&tracking(existing))fail("LIVE_TRACKING");return {attachments:await draft.stage(p)};}
   if(action!=="record")fail("LIVE_REQUEST");
-  const input=p.input,added=type==="parties"?[]:draft.reconcile(p,attachments(existing),input.attachments);
+  const input=p.input,added=["parties","ledger"].includes(type)?[]:draft.reconcile(p,attachments(existing),input.attachments);
   const targetId=existing?.id||randomUUID(),now=new Date().toISOString();
   validateLinks(raw,view,input,type,targetId);
   // Group/issue membership is a distinct workflow, not an ordinary record edit.
   for(const key of ["sequenceGroup","sequenceGroupId"]){
     if(Object.hasOwn(input,key)&&(input[key]||"")!==(view?.[key]||""))fail("LIVE_GROUP");
   }
-  if(type==="documents"||type==="parties"){
+  if(type==="documents"||type==="parties"||type==="ledger"){
     if(!Array.isArray(raw[type])&&raw[type]!=null)fail("LIVE_REQUEST");
-    const record=supplementalRecord(type,input,existing,view,targetId,now,added);
+    const record=type==="ledger"?manualLedgerRecord(input,existing,view,targetId,now):supplementalRecord(type,input,existing,view,targetId,now,added);
     if(existing&&equal(record,existing)){draft.clear();return {case:liveCaseView(raw,session.snapshot.workspace),recordId:targetId};}
     if(existing){record.updatedAt=now;record.edited=true;}
     const next={...raw,[type]:existing?list(raw[type]).map(x=>x.id===targetId?record:x):[...list(raw[type]),record],updatedAt:now};

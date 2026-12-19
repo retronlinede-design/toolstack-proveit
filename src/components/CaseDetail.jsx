@@ -7040,7 +7040,7 @@ ${ungroupedSequenceText}
             {activeTab === "ledger" && (
               <section aria-labelledby="legacy-ledger-heading" className="mb-5 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-700 dark:bg-neutral-900">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div><h3 id="legacy-ledger-heading" className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Ledger</h3><p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">This existing workspace remains available for saved links and legacy navigation.</p></div>
+                  <div><h3 id="legacy-ledger-heading" className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">Ledger</h3><p className="mt-1 text-sm text-neutral-600 dark:text-neutral-300">{desktopLive ? "Add and edit payments entered by hand. Payments generated from tracking records stay in Case Records." : "This existing workspace remains available for saved links and legacy navigation."}</p></div>
                   <button type="button" onClick={() => setActiveTab("records")} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-sm font-bold text-neutral-800 hover:bg-lime-50 dark:bg-neutral-950 dark:text-neutral-100">Back to Case Records</button>
                 </div>
               </section>
@@ -7049,6 +7049,7 @@ ${ungroupedSequenceText}
             {activeTab === "ledger" && (
               <LedgerTab
                 ledgerEntries={selectedCase?.ledger || []}
+                nativeManualOnly={desktopLive}
                 ledgerFilter={ledgerFilter}
                 onChangeFilter={setLedgerFilter}
                 onOpenLedgerModal={openLedgerModal}
@@ -7336,6 +7337,7 @@ ${ungroupedSequenceText}
               </div>
             )}
 
+            {activeTab === "records" && desktopLive && <div className="mb-4"><button type="button" onClick={() => setActiveTab("ledger")} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-sm font-bold text-neutral-800">Open Manual Ledger</button></div>}
             {activeTab === "records" && (
               <RecordsTab
                 readOnly={desktopLive}

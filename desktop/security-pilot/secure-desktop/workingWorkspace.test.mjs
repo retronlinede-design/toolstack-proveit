@@ -15,7 +15,7 @@ const password="generated-10a-working-passphrase";
 const hash=path=>createHash("sha256").update(readFileSync(path)).digest("hex");
 const fingerprint=dir=>Object.fromEntries(readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>[x.name,hash(join(dir,x.name))]));
 const rejectCode=(promise,code)=>assert.rejects(promise,error=>error.code===code);
-async function setup(root,scale=false,supplemental=false,strategy=false){
+async function setup(root,scale=false,supplemental=false,strategy=false,ledger=false){
   const paths=Object.fromEntries(["original","migrationBackup","working","workingBackup","recovery"].map(name=>[name,join(root,name)]));
   for(const path of Object.values(paths))mkdirSync(path);
   const a=(id,imageId)=>({id,name:"Generated original",storage:{type:"indexeddb",imageId}});
@@ -33,6 +33,11 @@ async function setup(root,scale=false,supplemental=false,strategy=false){
     cases[0].strategy=[{id:"str",title:" Generated existing Strategy ",description:"Legacy description",
       date:"2026-01-15",status:"open",ownerPartyId:"old-owner",goalIds:["goal"],assumptions:[" Retain spacing "],
       attachments:[a("strategy-file","image-a")],linkedRecordIds:["inc"],legacyStrategyExtension:{retain:true}}];
+  }
+  if(ledger){
+    cases[0].ledger=[{id:"l1",label:" Generated rent ",category:"rent",currency:"CHF",expectedAmount:850,paidAmount:400,
+      differenceAmount:450,dueDate:"2026-02-05",reference:"retained",linkedRecordIds:["doc"],legacyLedgerExtension:{retain:true}},
+      {id:"tracking__derived__0",label:"Generated tracked payment",expectedAmount:15,paidAmount:15,sourceTrackingRecordId:"tracking"}];
   }
   for(const item of cases){
     item.createdAt=item.updatedAt="2026-01-15T09:00:00.000Z";
@@ -569,5 +574,42 @@ test("live Strategy edits preserve owners, legacy data and originals and reopen 
     assert.equal(old.objective,"Generated updated objective");assert.deepEqual(old.nextSteps,["Generated next step"]);
     assert.deepEqual(old.attachments,existing.attachments);
     assert.deepEqual(raw.strategy.find(x=>x.id===added.recordId).goalIds,["goal"]);
+  }finally{await ctl?.close();work.closeWorkingCopy(reopened);rmSync(root,{recursive:true,force:true});}
+});
+
+test("live manual Ledger editing recomputes amounts, preserves hidden values, and rejects tracking-derived writes",{skip:!work},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-ledger-"));
+  let ctl,reopened;
+  try{
+    const f=await setup(root,false,true,false,true);
+    const {liveRecordInput}=await import("../../../src/platform/liveRecordFields.js");
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>f.created.backupPath,
+      chooseDestination:async purpose=>purpose==="working-workspace"?f.working:f.workingBackup});
+    const made=await ctl.execute("createLiveWorkingPassword",password),workingPath=made.working.workspacePath;
+    await ctl.execute("unlockWorkingPassword",password);
+    const initial=await ctl.workingView("snapshot");
+    let current=initial.cases.find(x=>x.id==="private-case-a");
+    const existing=current.ledger.find(x=>x.id==="l1"),tracked=current.ledger.find(x=>x.id==="tracking__derived__0");
+    const request=(recordId,input)=>({caseId:current.id,baseRevision:current.revision,recordType:"ledger",recordId,input:liveRecordInput("ledger",input)});
+    const save=async(recordId,input)=>{const saved=await ctl.workingView("record",request(recordId,input));current=saved.case;return saved;};
+    await save(existing.id,existing);assert.equal(current.revision,8);
+    await rejectCode(ctl.workingView("record",request(tracked.id,{...tracked,paidAmount:"0"})),"LIVE_TRACKING");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,paidAmount:"1e100"})),"LIVE_REQUEST");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,paymentDate:"2026-02-31"})),"LIVE_REQUEST");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,linkedPartyIds:["not-in-case"]})),"LIVE_LINK");
+    await save(existing.id,{...existing,paidAmount:"425.25",proofStatus:"confirmed",currency:"EUR"});
+    const created=await save(null,{label:"Generated manual payment",expectedAmount:"100.25",paidAmount:"80.00",
+      status:"part-paid",linkedRecordIds:["tracking"],linkedPartyIds:["party"]});
+    assert.equal(current.revision,10);
+    assert.deepEqual(current.documents,initial.cases.find(x=>x.id===current.id).documents);
+    await ctl.close();ctl=undefined;
+    reopened=await work.openWorkingCopy(workingPath,{password});
+    const raw=reopened.snapshot.cases.find(x=>x.id===current.id),old=raw.ledger.find(x=>x.id==="l1"),added=raw.ledger.find(x=>x.id===created.recordId);
+    assert.equal(old.label," Generated rent ");assert.equal(old.currency,"CHF");assert.equal(old.dueDate,"2026-02-05");
+    assert.equal(old.reference,"retained");assert.deepEqual(old.legacyLedgerExtension,{retain:true});
+    assert.deepEqual([old.expectedAmount,old.paidAmount,old.differenceAmount],[850,425.25,424.75]);
+    assert.deepEqual([added.expectedAmount,added.paidAmount,added.differenceAmount],[100.25,80,20.25]);
+    assert.deepEqual(added.linkedRecordIds,["tracking"]);
+    assert.equal(raw.ledger.find(x=>x.id===tracked.id).paidAmount,15);
   }finally{await ctl?.close();work.closeWorkingCopy(reopened);rmSync(root,{recursive:true,force:true});}
 });

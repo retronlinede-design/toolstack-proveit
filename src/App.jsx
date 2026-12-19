@@ -1715,6 +1715,9 @@ export default function ProveItApp() {
 
   const openLedgerModal = (preset = {}, ledgerId = null) => {
     if (desktopReadOnly && !ledgerId) { showAppNotice("warning", "Read-only encrypted workspace."); return; }
+    if (desktopLive && (preset.sourceTrackingRecordId || (ledgerId && !(selectedCase?.ledger || []).some(entry => entry.id === ledgerId)))) {
+      showAppNotice("warning", "Payments generated from tracking records are read-only."); return;
+    }
     const existingGroups = Array.from(new Set((selectedCase?.ledger || [])
       .map(item => item.batchLabel)
       .filter(label => label && label.trim() !== "")));
@@ -1730,7 +1733,7 @@ export default function ProveItApp() {
     };
 
     let batchLabel = preset.batchLabel || "";
-    if (preset.category && !batchLabel) {
+    if (preset.category && !batchLabel && !(desktopLive && ledgerId)) {
       batchLabel = lastUsedGroupByType[preset.category] || defaultGroups[preset.category] || "";
     }
 
@@ -2164,12 +2167,13 @@ export default function ProveItApp() {
     const currentCase = cases.find(c => c.id === selectedCaseId);
     if (!currentCase) return;
 
-    let updatedCase = upsertLedgerEntryInCase(currentCase, ledgerForm, editingLedgerId);
+    let updatedCase = desktopPilot ? null : upsertLedgerEntryInCase(currentCase, ledgerForm, editingLedgerId);
 
     try {
       if (desktopPilot) updatedCase = await savePilotRecord({caseId:currentCase.id,baseRevision:currentCase.revision,recordType:"ledger",recordId:editingLedgerId,input:ledgerForm});
       else await saveCase(updatedCase);
       setCases((prev) => prev.map((c) => (c.id === currentCase.id ? updatedCase : c)));
+      if (desktopLive) { setActiveTab("ledger"); showAppNotice("success", "Ledger entry saved to the encrypted workspace."); }
     } catch (error) {
       console.error("Failed to save ledger entry", error);
       showAppNotice("error", error.message || "Could not save this ledger entry.");
@@ -4396,7 +4400,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents, evidence, documents, parties and Strategy records. Reviewed GPT updates support incidents and evidence. Tracking records, additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
+        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents, evidence, documents, parties, Strategy records and manual Ledger entries. Reviewed GPT updates support incidents and evidence. Tracking records, additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
       </section>}
       {appNotice ? (
         <div
