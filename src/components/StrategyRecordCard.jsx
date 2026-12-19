@@ -96,6 +96,7 @@ export default function StrategyRecordCard({
   onArchiveStrategy,
   deleteRecord,
   openLinkedRecord,
+  preserveStrategy = false,
 }) {
   const [expanded, setExpanded] = useState(false);
   const linkedRecords = getLinkedRecords(item, selectedCase);
@@ -168,7 +169,7 @@ export default function StrategyRecordCard({
               { key: "convert", label: "Convert", variant: "secondary", onClick: () => onConvertRecord?.("strategy", item) },
               { key: "archive", label: "Archive", variant: "secondary", hidden: !canArchive, onClick: () => onArchiveStrategy?.(item.id) },
               { key: "delete", label: "Delete", variant: "danger", onClick: () => deleteRecord("strategy", item.id) },
-            ]}
+            ].filter(action => !preserveStrategy || action.key === "open")}
           /></div>}
     >
       {goalTitles.length > 0 && <RecordLinksRow groups={[{ key: "strategy-goals", items: goalTitles.map((title, index) => ({ key: `${title}-${index}`, label: `Goal · ${title}`, variant: "sequence" })) }]} />}

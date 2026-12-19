@@ -5970,6 +5970,7 @@ ${ungroupedSequenceText}
               <StrategyWorkspace
                 caseItem={selectedCase}
                 strategies={selectedCase.strategy || []}
+                nativeStrategyOnly={desktopLive}
                 onAddStrategy={() => openRecordModal("strategy")}
                 onUpdateCase={onUpdateCase}
                 renderStrategyCard={(strategy) => renderRecordCard(strategy, "strategy")}

@@ -91,7 +91,9 @@ test("live renderer mode requires explicit trusted preload and sends only bounde
     await assert.rejects(live.copyDesktopCaseContext({id:"test-case-0",revision:2}),/not available/);
     await assert.rejects(live.returnToSecureDashboard(),/Close this window/);
     live.setDesktopReadOnly(false);
-    await assert.rejects(live.savePilotRecord({recordType:"strategy",input:{}}),/not enabled in the encrypted desktop/);
+    await live.savePilotRecord({caseId:"test-case-0",baseRevision:2,recordType:"strategy",recordId:null,input:{title:"Actual Strategy",goalIds:["goal"],attachments:[],nextSteps:["Next"],legacy:"not forwarded"}});
+    assert.deepEqual(written.input,{title:"Actual Strategy",goalIds:["goal"],attachments:[],nextSteps:["Next"]});
+    await assert.rejects(live.savePilotRecord({recordType:"ledger",input:{}}),/not enabled in the encrypted desktop/);
     assert.throws(()=>live.initializeDesktopSnapshot({...snapshot,liveWorkspace:false}),/Live workspace/);
   }finally{globalThis.proveitFullApp=old;}
 });

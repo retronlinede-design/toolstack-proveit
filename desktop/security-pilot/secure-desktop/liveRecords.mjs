@@ -15,8 +15,10 @@ const plain=v=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.getPrototypeOf(
 const exact=(v,keys)=>plain(v)&&Object.keys(v).sort().join(",")===[...keys].sort().join(",");
 const id=v=>typeof v==="string"&&v.length>0&&v.length<=512&&!/[\x00-\x1f]/.test(v);
 const list=v=>Array.isArray(v)?v:[];
-const texts=new Set(["title","date","description","notes","status","sequenceGroup","sequenceGroupId","evidenceStatus","importance","relevance","reviewNotes","evidenceRole","evidenceType","functionSummary","sourceType","capturedAt"]);
-const links=new Set(["linkedRecordIds","linkedPartyIds","linkedIncidentIds","linkedEvidenceIds","usedIn"]);
+const texts=new Set(["title","date","description","notes","status","sequenceGroup","sequenceGroupId","evidenceStatus","importance","relevance","reviewNotes","evidenceRole","evidenceType","functionSummary","sourceType","capturedAt","strategyType","objective","rationale","desiredOutcome","priority","reviewDate","decisionStatus","ownerPartyId"]);
+const links=new Set(["linkedRecordIds","linkedPartyIds","linkedIncidentIds","linkedEvidenceIds","usedIn","goalIds"]);
+const strategyLists=new Set(["assumptions","risks","nextSteps"]);
+const strategyOptions={strategyType:["","objective","argument","action","risk","decision","question"],priority:["","low","medium","high","critical"],decisionStatus:["","proposed","approved","rejected","completed"],status:["open","archived"]};
 const safeString=(v,max=64000)=>typeof v==="string"&&v.length<=max&&!/^data:[^,]*;base64,/i.test(v);
 const linkList=v=>Array.isArray(v)&&v.length<=1000&&v.every(id)&&new Set(v).size===v.length;
 const validDate=v=>v===""||(/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
@@ -33,7 +35,7 @@ function attachments(raw){
 }
 export function liveCaseView(raw,workspace){
   const view=normalizeStoredCase(structuredClone(raw),{sequenceGroupMeta:workspace.sequenceGroupMeta?.[raw.id]||{}});
-  for(const type of ["incidents","evidence","documents"]){
+  for(const type of ["incidents","evidence","documents","strategy"]){
     for(const row of view[type]){
       const stored=list(raw[type]).find(x=>x.id===row.id);
       if(!stored)continue;
@@ -69,6 +71,7 @@ export function validateLiveArgs(action,args){
     if(texts.has(k)&&!safeString(v))fail("LIVE_REQUEST");
     if(links.has(k)&&!linkList(v))fail("LIVE_REQUEST");
     if(k==="isMilestone"&&typeof v!=="boolean")fail("LIVE_REQUEST");
+    if(strategyLists.has(k)&&(!Array.isArray(v)||v.length>100||v.some(x=>!safeString(x,16000))))fail("LIVE_REQUEST");
     if(k==="date"||k==="capturedAt"){if(!validDate(v))fail("LIVE_REQUEST");}
     if(k==="linkedIncidentRefs"&&(!Array.isArray(v)||v.length>1000||v.some(x=>!exact(x,["incidentId","type"])||!id(x.incidentId)||!["CAUSES","RELATED_TO"].includes(x.type))))fail("LIVE_REQUEST");
     if(k==="locations"&&(!Array.isArray(v)||v.length>100||v.some(x=>!plain(x)||!["physical","external_digital"].includes(x.type)||Object.keys(x).some(key=>!["type","label","reference","coverage","notes","physicalState"].includes(key))||Object.values(x).some(value=>!safeString(value,16000))||(Object.hasOwn(x,"physicalState")&&!["","original","copy"].includes(x.physicalState)))))fail("LIVE_REQUEST");
@@ -150,6 +153,15 @@ function validateLinks(raw,view,input,type,recordId){
   for(const [key,allowed] of Object.entries(sets)){
     for(const value of list(input[key]))if(!list(view?.[key]).includes(value)&&(!allowed.has(value)||value===recordId))fail("LIVE_LINK");
   }
+  if(type==="strategy"){
+    for(const [key,allowed] of Object.entries(strategyOptions)){
+      if(Object.hasOwn(input,key)&&input[key]!==view?.[key]&&!allowed.includes(input[key]))fail("LIVE_REQUEST");
+    }
+    if(Object.hasOwn(input,"reviewDate")&&input.reviewDate!==view?.reviewDate&&!validDate(input.reviewDate))fail("LIVE_REQUEST");
+    if(input.ownerPartyId&&input.ownerPartyId!==view?.ownerPartyId&&!sets.linkedPartyIds.has(input.ownerPartyId))fail("LIVE_LINK");
+    const goals=new Set(ids(raw,"goals"));
+    for(const goalId of list(input.goalIds))if(!list(view?.goalIds).includes(goalId)&&!goals.has(goalId))fail("LIVE_LINK");
+  }
   if(type==="incidents")for(const ref of list(input.linkedIncidentRefs)){
     if(!list(view?.linkedIncidentRefs).some(x=>equal(x,ref))&&(!sets.linkedIncidentIds.has(ref.incidentId)||ref.incidentId===recordId))fail("LIVE_LINK");
   }
@@ -226,7 +238,7 @@ export async function executeLiveRecord(session,draft,action,p){
     if(type==="evidence")record.availability.digital={hasDigital:record.attachments.length>0,files:record.attachments};
   }
   const next={...raw,[type]:existing?list(raw[type]).map(x=>x.id===targetId?record:x):[record,...list(raw[type])],updatedAt:now};
-  setReciprocal(raw,next,view,nextNormalized,type,now);
+  if(type==="incidents"||type==="evidence")setReciprocal(raw,next,view,nextNormalized,type,now);
   return commitRecordChange(session,draft,raw,next,targetId,added);
 }
 async function commitRecordChange(session,draft,raw,next,targetId,added){

@@ -57,7 +57,7 @@ test("record editor uses the shared dialog shell without changing its submit bou
   assert.match(source, /<DialogShell/);
   assert.match(source, /dismissOnBackdrop=\{false\}/);
   assert.match(source, /initialFocusRef=\{titleInputRef\}/);
-  assert.match(source, /const preparedForm = prepareRecordFormForSave\(recordForm, recordType, caseParties\)/);
+  assert.match(source, /const preparedForm = desktopLive && recordType === "strategy" \? recordForm : prepareRecordFormForSave\(recordForm, recordType, caseParties\)/);
   assert.match(source, /saveRecord\(payload\)/);
 });
 

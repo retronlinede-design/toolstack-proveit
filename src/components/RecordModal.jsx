@@ -2,7 +2,7 @@ import { desktopPilot, desktopLive, desktopReadOnly } from "../platform/runtime.
 import { useState, useEffect, useMemo, useRef } from "react";
 import { EVIDENCE_ROLES, EVIDENCE_TYPES, INCIDENT_LINK_TYPES } from "../domain/caseDomain.js";
 import { prepareRecordFormForSave, suggestEvidenceMetadataForForm } from "../domain/recordFormDomain.js";
-import { getCaseIssueSelectionOptions, resolveCaseIssue } from "../domain/issueDomain.js";
+import { getCaseIssueSelectionOptions, getIssueDisplayLabel, resolveCaseIssue } from "../domain/issueDomain.js";
 import LinkedPartiesSelector from "./caseDetail/LinkedPartiesSelector";
 import StrategyEditorSection from "./StrategyEditorSection";
 import DialogShell from "./shared/DialogShell";
@@ -555,7 +555,9 @@ export default function RecordModal({
   };
 
   const handleSubmitRecord = () => {
-    const preparedForm = prepareRecordFormForSave(recordForm, recordType, caseParties);
+    // The native Strategy handler applies only changed fields; do not normalize
+    // unrelated legacy values with the browser form adapter.
+    const preparedForm = desktopLive && recordType === "strategy" ? recordForm : prepareRecordFormForSave(recordForm, recordType, caseParties);
     const payload = {
       ...preparedForm,
       isMilestone: !!preparedForm.isMilestone,
@@ -1082,7 +1084,7 @@ export default function RecordModal({
             titleInputRef={titleInputRef}
             dateInputRef={dateInputRef}
             descriptionTextareaRef={descriptionTextareaRef}
-            sequenceGroupField={renderSequenceGroupField()}
+            sequenceGroupField={desktopLive ? <p className="text-xs text-neutral-500">Issue: {resolvedStrategyIssue ? getIssueDisplayLabel(resolvedStrategyIssue) : recordForm.sequenceGroup || "None"} (read only)</p> : renderSequenceGroupField()}
           />
         ) : (
           <>

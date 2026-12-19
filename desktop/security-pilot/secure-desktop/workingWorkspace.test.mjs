@@ -15,7 +15,7 @@ const password="generated-10a-working-passphrase";
 const hash=path=>createHash("sha256").update(readFileSync(path)).digest("hex");
 const fingerprint=dir=>Object.fromEntries(readdirSync(dir,{withFileTypes:true}).filter(x=>x.isFile()).map(x=>[x.name,hash(join(dir,x.name))]));
 const rejectCode=(promise,code)=>assert.rejects(promise,error=>error.code===code);
-async function setup(root,scale=false,supplemental=false){
+async function setup(root,scale=false,supplemental=false,strategy=false){
   const paths=Object.fromEntries(["original","migrationBackup","working","workingBackup","recovery"].map(name=>[name,join(root,name)]));
   for(const path of Object.values(paths))mkdirSync(path);
   const a=(id,imageId)=>({id,name:"Generated original",storage:{type:"indexeddb",imageId}});
@@ -27,6 +27,12 @@ async function setup(root,scale=false,supplemental=false){
     Object.assign(cases[0].documents[0],{title:" PRIVATE DOCUMENT ",category:"legal",documentDate:"2026-01-15",source:"Generated source",linkedRecordIds:["inc"],linkedPartyIds:["party"],sequenceGroup:"Legacy file group",legacyDocumentExtension:{preserve:"exactly"}});
     cases[0].documents.push({id:"tracking",title:"Generated tracking record",textContent:"[TRACK RECORD]\nlegacy custom metadata",legacyField:"unchanged"});
     cases[0].parties=[{id:"party",displayName:"Generated existing party",entityType:"person",aliases:["One, Two","Other"],roles:["witness"],tags:["Existing, tag"],contact:{email:"generated@example.invalid",phone:"123",website:"",preferredMethod:"post",notes:"Hidden contact notes",legacyContact:"keep"},address:{line1:"Generated address",legacyAddress:"keep"},legacyPartyExtension:{retain:true}}];
+  }
+  if(strategy){
+    cases[0].goals=[{id:"goal",title:"Generated outcome"}];
+    cases[0].strategy=[{id:"str",title:" Generated existing Strategy ",description:"Legacy description",
+      date:"2026-01-15",status:"open",ownerPartyId:"old-owner",goalIds:["goal"],assumptions:[" Retain spacing "],
+      attachments:[a("strategy-file","image-a")],linkedRecordIds:["inc"],legacyStrategyExtension:{retain:true}}];
   }
   for(const item of cases){
     item.createdAt=item.updatedAt="2026-01-15T09:00:00.000Z";
@@ -524,4 +530,44 @@ test("live document and party edits retain originals, legacy metadata, hidden co
     session=await work.openWorkingCopy(recovered.paths.root,{recoveryIdentity:f.identity});
     assert.equal(work.workingSummary(session).logicalSha256,summary.logicalSha256);
   }finally{remove?.();await ctl?.close();work.closeWorkingCopy(session);rmSync(root,{recursive:true,force:true});}
+});
+
+test("live Strategy edits preserve owners, legacy data and originals and reopen independently",{skip:!work},async()=>{
+  const root=mkdtempSync(join(homedir(),"proveit-live-strategy-"));
+  let ctl,reopened;
+  try{
+    const f=await setup(root,false,true,true);
+    const {liveRecordInput}=await import("../../../src/platform/liveRecordFields.js");
+    ctl=controllerModule.createSecureDesktopController({chooseCandidateBackup:async()=>f.created.backupPath,
+      chooseDestination:async purpose=>purpose==="working-workspace"?f.working:f.workingBackup});
+    const made=await ctl.execute("createLiveWorkingPassword",password),workingPath=made.working.workspacePath;
+    await ctl.execute("unlockWorkingPassword",password);
+    const initial=await ctl.workingView("snapshot");
+    let current=initial.cases.find(x=>x.id==="private-case-a");
+    const existing=current.strategy[0];
+    const request=(recordId,input)=>({caseId:current.id,baseRevision:current.revision,recordType:"strategy",recordId,input:liveRecordInput("strategy",input)});
+    const save=async(recordId,input)=>{const saved=await ctl.workingView("record",request(recordId,input));current=saved.case;return saved;};
+    await save(existing.id,existing);assert.equal(current.revision,8);
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,ownerPartyId:"foreign-owner"})),"LIVE_LINK");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,goalIds:["foreign-goal"]})),"LIVE_LINK");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,reviewDate:"2026-02-31"})),"LIVE_REQUEST");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,sequenceGroup:"Changed issue"})),"LIVE_GROUP");
+    await rejectCode(ctl.workingView("record",request(existing.id,{...existing,attachments:[]})),"LIVE_ATTACHMENTS");
+    const stale=request(existing.id,existing);
+    await save(existing.id,{...existing,objective:"Generated updated objective",nextSteps:["Generated next step"],priority:"high"});
+    await rejectCode(ctl.workingView("record",stale),"LIVE_STALE");
+    const added=await save(null,{title:"Generated new Strategy",date:"2026-01-16",status:"open",strategyType:"action",
+      decisionStatus:"approved",ownerPartyId:"party",goalIds:["goal"],linkedRecordIds:["doc"],attachments:[]});
+    assert.equal(current.revision,10);
+    assert.deepEqual(current.incidents,initial.cases.find(x=>x.id===current.id).incidents);
+    await ctl.close();ctl=undefined;
+    reopened=await work.openWorkingCopy(workingPath,{password});
+    const raw=reopened.snapshot.cases.find(x=>x.id===current.id),old=raw.strategy.find(x=>x.id===existing.id);
+    assert.equal(old.ownerPartyId,"old-owner");assert.equal(old.title," Generated existing Strategy ");
+    assert.equal(old.description,"Legacy description");assert.deepEqual(old.assumptions,[" Retain spacing "]);
+    assert.deepEqual(old.legacyStrategyExtension,{retain:true});
+    assert.equal(old.objective,"Generated updated objective");assert.deepEqual(old.nextSteps,["Generated next step"]);
+    assert.deepEqual(old.attachments,existing.attachments);
+    assert.deepEqual(raw.strategy.find(x=>x.id===added.recordId).goalIds,["goal"]);
+  }finally{await ctl?.close();work.closeWorkingCopy(reopened);rmSync(root,{recursive:true,force:true});}
 });

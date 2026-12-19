@@ -3394,7 +3394,7 @@ export default function ProveItApp() {
 
   const openRecordModal = (type, initialFormState = {}) => {
     if (desktopReadOnly) { showAppNotice("warning", "Read-only encrypted workspace. No changes were saved."); return; }
-    if (desktopPilot && !(desktopLive?["incidents","evidence"]:["incidents", "evidence", "strategy"]).includes(type)) { showAppNotice("warning", desktopLive?"Only incident and evidence editing is enabled in this release.":"Only generated incident, evidence and strategy editing is enabled."); return; }
+    if (desktopPilot && !["incidents","evidence","strategy"].includes(type)) { showAppNotice("warning", desktopLive?"This record type is not enabled for encrypted editing.":"Only generated incident, evidence and strategy editing is enabled."); return; }
     const initialLinkedEvidenceIds = Array.isArray(initialFormState.linkedEvidenceIds) ? initialFormState.linkedEvidenceIds : [];
     setRecordType(type);
     setEditingRecord(null);
@@ -3402,6 +3402,7 @@ export default function ProveItApp() {
       ...EMPTY_RECORD_FORM, 
       date: new Date().toISOString().slice(0, 10),
       capturedAt: new Date().toISOString().slice(0, 10),
+      ...(type === "strategy" ? { status: "open" } : {}),
       evidenceStatus: type === "incidents" && initialLinkedEvidenceIds.length > 0 ? "documented" : EMPTY_RECORD_FORM.evidenceStatus,
       ...initialFormState,
       linkedPartyIds: Array.isArray(initialFormState.linkedPartyIds) ? initialFormState.linkedPartyIds : [],
@@ -3421,7 +3422,7 @@ export default function ProveItApp() {
   };
 
   const openEditRecordModal = (type, item, options = {}) => {
-    if (desktopPilot && !desktopReadOnly && !(desktopLive?["incidents","evidence"]:["incidents", "evidence", "strategy"]).includes(type)) { showAppNotice("warning", desktopLive?"Only incident and evidence editing is enabled in this release.":"Only generated incident, evidence and strategy editing is enabled."); return; }
+    if (desktopPilot && !desktopReadOnly && !["incidents","evidence","strategy"].includes(type)) { showAppNotice("warning", desktopLive?"This record type is not enabled for encrypted editing.":"Only generated incident, evidence and strategy editing is enabled."); return; }
     const currentRecord = item?.id && Array.isArray(selectedCase?.[type])
       ? selectedCase[type].find((record) => record.id === item.id) || item
       : item;
@@ -3466,7 +3467,7 @@ export default function ProveItApp() {
 
 const handleRecordFiles = async (event) => {
   if (desktopPilot) {
-    if (!selectedCase || desktopReadOnly || !(desktopLive?["incidents","evidence"]:["incidents","evidence","strategy"]).includes(recordType)) return;
+    if (!selectedCase || desktopReadOnly || !["incidents","evidence","strategy"].includes(recordType)) return;
     try {
       const staged = await stagePilotAttachments({caseId:selectedCase.id,baseRevision:selectedCase.revision,
         recordType,recordId:editingRecord?.id || null});
@@ -3601,7 +3602,7 @@ const handleRecordFiles = async (event) => {
   };
 
   const saveRecord = async (payload = recordForm) => {
-    if (desktopReadOnly || (desktopLive && !["incidents","evidence"].includes(recordType))) { showAppNotice("warning", "This record type is not editable in this desktop release."); return; }
+    if (desktopReadOnly || (desktopLive && !["incidents","evidence","strategy"].includes(recordType))) { showAppNotice("warning", "This record type is not editable in this desktop release."); return; }
     if (!selectedCase || !recordType || !payload.title.trim()) return;
     
     let updatedCase;
@@ -4395,7 +4396,7 @@ const handleRecordFiles = async (event) => {
       </aside>
       <main className="proveit-main">
       {desktopPilot && <section className="mb-4 rounded-lg border border-amber-500 bg-amber-950 p-3 text-sm text-amber-100" role="note">
-        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents, evidence, documents and parties. Reviewed GPT updates support incidents and evidence. Tracking records, additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
+        {desktopLive ? <><strong>Encrypted workspace.</strong> Edit incidents, evidence, documents, parties and Strategy records. Reviewed GPT updates support incidents and evidence. Tracking records, additional editing and removal of originals are not yet enabled.</> : desktopReadOnly ? <><strong>Encrypted workspace — read only.</strong> Browse your migrated cases and verified raster images. Existing records, originals and relationships cannot be changed. Full document preview, downloads, editing and capture are not enabled. Navigation and layout are session-only. Closing this window locks the workspace.</> : <><strong>Encrypted desktop integration test — generated data only.</strong> Create or edit generated cases, folders, incidents, evidence, documents, parties, strategy and ledger entries with names or titles beginning “Generated” or “Test”. Select generated sample files for attachments. Arbitrary files, deletions, other writes and browser backups are disabled. Navigation is saved; layout preferences are session-only. Close this window to lock or back up using the secure dashboard.</>}
       </section>}
       {appNotice ? (
         <div

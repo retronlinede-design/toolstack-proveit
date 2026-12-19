@@ -4,6 +4,7 @@ const common=["title","date","description","notes","attachments","linkedRecordId
 export const liveRecordFields=Object.freeze({
   documents:Object.freeze(["title","category","documentDate","source","summary","textContent","attachments","linkedRecordIds","linkedPartyIds","sequenceGroup","sequenceGroupId"]),
   parties:Object.freeze(["displayName","legalName","entityType","aliases","roles","organisationName","jobTitle","department","relationshipToCase","contact","status","tags","notes","confidentiality"]),
+  strategy:Object.freeze(["title","date","description","notes","attachments","linkedRecordIds","linkedPartyIds","status","sequenceGroup","sequenceGroupId","strategyType","objective","rationale","desiredOutcome","priority","reviewDate","decisionStatus","ownerPartyId","assumptions","risks","nextSteps","goalIds"]),
   incidents:Object.freeze([...common,"linkedEvidenceIds","evidenceStatus","linkedIncidentRefs"]),
   evidence:Object.freeze([...common,"linkedIncidentIds","importance","relevance","usedIn","reviewNotes","evidenceRole","evidenceType","functionSummary","sourceType","capturedAt","physical","locations"]),
 });

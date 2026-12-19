@@ -21,7 +21,7 @@ function FocusedStrategySummary({ strategy }) {
   return <article className="case-file-strategy-focus-record rounded-xl border p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><h3 className="text-sm font-semibold">{strategy?.title || "Untitled Strategy"}</h3><p className="mt-1 text-sm">{preview}</p></div><div className="flex flex-wrap gap-1 text-[10px] font-bold uppercase tracking-wide">{strategy?.strategyType && <span>{strategy.strategyType}</span>}{strategy?.priority && <span>{strategy.priority}</span>}{strategy?.status && <span>{strategy.status}</span>}</div></div></article>;
 }
 
-export default function StrategyWorkspace({ caseItem, strategies = [], onAddStrategy, onUpdateCase, renderStrategyCard }) {
+export default function StrategyWorkspace({ caseItem, strategies = [], onAddStrategy, onUpdateCase, renderStrategyCard, nativeStrategyOnly = false }) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [strategyTypeFilter, setStrategyTypeFilter] = useState("all");
@@ -122,7 +122,7 @@ export default function StrategyWorkspace({ caseItem, strategies = [], onAddStra
 
   return (
     <div className="case-file-strategy space-y-6">
-      <GoalWorkspace caseItem={caseItem} onUpdateCase={onUpdateCase} focusedGoalId={focusedGoalId} onFocusGoal={setFocusedGoalId} />
+      <GoalWorkspace caseItem={caseItem} onUpdateCase={onUpdateCase} focusedGoalId={focusedGoalId} onFocusGoal={setFocusedGoalId} readOnly={nativeStrategyOnly} />
       <section className="case-file-strategy-focus rounded-2xl border border-lime-200 bg-lime-50/40 p-4 shadow-sm sm:p-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div><div className="case-file-strategy-eyebrow text-[10px] font-bold uppercase tracking-wider text-lime-800">Focused Strategy</div><h2 className="mt-1 text-xl font-semibold text-neutral-950">{focusedGoal ? focusedGoal.title || "Untitled Goal" : "Select a Goal"}</h2><p className="mt-1 text-sm text-neutral-700">{focusedGoal ? "Compact summaries of Strategies linked to this Goal. Full detail remains in All Strategy Records." : "Choose Focus on a Goal above to review its linked Strategies."}</p></div>
@@ -142,7 +142,7 @@ export default function StrategyWorkspace({ caseItem, strategies = [], onAddStra
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" disabled={!focusedGoal} onClick={copyStrategyContext} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-lime-50 disabled:cursor-not-allowed disabled:opacity-50">Copy Strategy Context</button>
             <button type="button" disabled={!focusedGoal} onClick={downloadStrategyContext} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-lime-50 disabled:cursor-not-allowed disabled:opacity-50">Download Strategy Context JSON</button>
-            <button type="button" disabled={!focusedGoal} onClick={() => { setStrategyDeltaOpen(true); setStrategyDeltaError(""); setStrategyDeltaValidation(null); }} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-lime-50 disabled:cursor-not-allowed disabled:opacity-50">Update from AI</button>
+            {!nativeStrategyOnly && <button type="button" disabled={!focusedGoal} onClick={() => { setStrategyDeltaOpen(true); setStrategyDeltaError(""); setStrategyDeltaValidation(null); }} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-lime-50 disabled:cursor-not-allowed disabled:opacity-50">Update from AI</button>}
           </div>
           {!focusedGoal && <p className="mt-2 text-xs text-neutral-500">Focus a Goal above to create its Strategy Context. ProveIt will not export the whole case from here.</p>}
           {strategyContextFeedback && <p className="mt-2 text-xs font-medium text-lime-900" role="status">{strategyContextFeedback}</p>}

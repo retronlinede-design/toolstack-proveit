@@ -8,7 +8,7 @@ import { confirmAndDeleteGoal, getVisibleGoals, prepareGoalDraft, saveGoalToCase
 const label = (value) => value.charAt(0).toUpperCase() + value.slice(1);
 const statusVariant = (status) => status === "achieved" ? "status-positive" : status === "active" ? "status-warning" : "status-neutral";
 
-export default function GoalWorkspace({ caseItem, onUpdateCase, focusedGoalId = "", onFocusGoal }) {
+export default function GoalWorkspace({ caseItem, onUpdateCase, focusedGoalId = "", onFocusGoal, readOnly = false }) {
   const goals = Array.isArray(caseItem?.goals) ? caseItem.goals : [];
   const issues = Array.isArray(caseItem?.issues) ? caseItem.issues : [];
   const [view, setView] = useState("active");
@@ -60,7 +60,7 @@ export default function GoalWorkspace({ caseItem, onUpdateCase, focusedGoalId = 
           <h2 className="mt-1 text-xl font-semibold text-neutral-950">Desired outcomes</h2>
           <p className="mt-1 text-sm text-neutral-600">Keep the intended result clear before choosing or reviewing Strategy.</p>
         </div>
-        <button type="button" onClick={beginCreate} className="rounded-xl border border-lime-500 bg-white px-4 py-2 text-sm font-semibold text-neutral-800 shadow-sm hover:bg-lime-50">Add Goal</button>
+        {!readOnly && <button type="button" onClick={beginCreate} className="rounded-xl border border-lime-500 bg-white px-4 py-2 text-sm font-semibold text-neutral-800 shadow-sm hover:bg-lime-50">Add Goal</button>}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -100,7 +100,7 @@ export default function GoalWorkspace({ caseItem, onUpdateCase, focusedGoalId = 
       <div className="mt-4 space-y-3">
         {visibleGoals.map((goal) => (
           <article key={goal.id} data-focused={goal.id === activeFocusedGoalId} className={`case-file-goal-card rounded-xl border p-3 ${goal.id === activeFocusedGoalId ? "border-lime-400 bg-lime-50/50" : "border-neutral-200 bg-neutral-50"}`}>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-neutral-900">{goal.title || "Untitled Goal"}</h3><RecordBadge variant={statusVariant(goal.status)}>{label(goal.status)}</RecordBadge><RecordBadge variant={`priority-${goal.priority}`}>Priority: {label(goal.priority)}</RecordBadge></div>{goal.description && <p className="mt-2 text-sm text-neutral-700">{goal.description}</p>}</div><div className="flex gap-2"><button type="button" onClick={() => focusGoal(goal.id)} className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-100">Focus</button><button type="button" onClick={() => beginEdit(goal)} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-lime-50">Edit</button></div></div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-neutral-900">{goal.title || "Untitled Goal"}</h3><RecordBadge variant={statusVariant(goal.status)}>{label(goal.status)}</RecordBadge><RecordBadge variant={`priority-${goal.priority}`}>Priority: {label(goal.priority)}</RecordBadge></div>{goal.description && <p className="mt-2 text-sm text-neutral-700">{goal.description}</p>}</div><div className="flex gap-2"><button type="button" onClick={() => focusGoal(goal.id)} className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-100">Focus</button>{!readOnly && <button type="button" onClick={() => beginEdit(goal)} className="rounded-lg border border-lime-500 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-lime-50">Edit</button>}</div></div>
             <div className="mt-3 flex flex-wrap gap-2 text-xs text-neutral-600">{goal.reviewDate && <span>Review: {goal.reviewDate}</span>}{goal.successCriteria?.length > 0 && <span>Success criteria: {goal.successCriteria.length}</span>}{goal.issueIds?.map((id) => { const issue = issues.find((item) => item.id === id); return <RecordBadge key={id} variant="type">{issue ? getIssueDisplayLabel(issue) : "Unresolved Issue"}</RecordBadge>; })}</div>
           </article>
         ))}
